@@ -102,9 +102,6 @@ def _run_gui(application: Application) -> int:
 
     window = MainWindow(application)
     window.show()
-    # Der Splash kommt, wenn das Fenster steht: das Laden der Bibliothek
-    # laeuft im Hintergrund, das Video spielt also fluessig.
-    window.start_splash_if_enabled()
 
     try:
         return qt_app.exec()

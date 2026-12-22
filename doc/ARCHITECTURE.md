@@ -1109,8 +1109,8 @@ automatische Uebernahme des Windows-Modus sauber loesbar. Das frueher
 mitgelieferte VS-Code-Theme samt Iconset und Stylesheet ist entfallen; das
 Promptsymbol der Kacheln zeichnet der Delegate.
 
-**Splash.** `app/gui/splash.py` zeigt beim Start (abschaltbar) und unter
-Hilfe > Ueber den Splash aus SplashScreenPython mit dem Video
+**Splash.** `app/gui/splash.py` zeigt nur unter Hilfe > Ueber (F1), nicht
+beim Programmstart, den Splash aus SplashScreenPython mit dem Video
 `splash_ChristinaRicci.webp`; `AUTOBUILD.py` rechnet den Text ins Video.
 
 **Sprache.** Bezeichner im Code englisch, Oberflächentexte deutsch. Die in `11_`

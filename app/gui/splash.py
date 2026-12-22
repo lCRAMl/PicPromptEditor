@@ -10,8 +10,8 @@ SplashScreenPython-Projekt unter assets\\splashvid\\ - dieselbe Fassung wie im
 APIImageGenerator. AUTOBUILD.py packt beides in die .exe, dort unter
 app/gui/assets/splashvid/.
 
-Gezeigt wird er beim Programmstart (abschaltbar: ui.splash_on_startup) und
-ueber Hilfe > Ueber. Ein Klick schliesst ihn.
+Gezeigt wird er nur ueber Hilfe > Ueber (F1), nicht beim Programmstart. Ein
+Klick schliesst ihn.
 
 Text im Splash: Beim Start aus dem Quellcode zeichnet der Splash ihn zur
 Laufzeit; er folgt der Flaeche aus dem Splash-Projekt, Schrift und Farben

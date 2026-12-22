@@ -445,13 +445,11 @@ class MainWindow(QMainWindow):
                 "Kein Bibliotheksordner konfiguriert - Datei / Bibliotheksordner hinzufuegen"
             )
 
-    def start_splash_if_enabled(self) -> None:
-        """Vom Programmstart aufgerufen, nachdem das Fenster zu sehen ist."""
-        if self._settings.get_bool("ui.splash_on_startup"):
-            QTimer.singleShot(150, self.show_splash)
-
     def show_splash(self) -> None:
-        """Der Splash mit Programmname, Version und Commit (Hilfe > Ueber)."""
+        """Der Splash mit Programmname, Version und Commit.
+
+        Nur ueber Hilfe > Ueber (F1); beim Programmstart kommt er nicht.
+        """
         from app.gui.splash import show_splash
 
         try:

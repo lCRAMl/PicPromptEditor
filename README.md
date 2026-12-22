@@ -30,7 +30,7 @@ Entwickelt und kalibriert an einer echten Bibliothek mit rund 28.000 Bildern und
 Die Oberfläche ist aus den Bedienelementen von
 [QtControlsPyRS](https://github.com/lCRAMl/QtControlsPyRS) gebaut — Tableiste, Ordnerbaum,
 Suchfeld, Auswahlfelder, Knöpfe, Bildlaufleisten, Dialoge und Statuszeile im Halo-Stil —,
-hell und dunkel, dem Windows-Modus folgend oder fest eingestellt. Beim Start und unter
+hell und dunkel, dem Windows-Modus folgend oder fest eingestellt. Unter
 **Hilfe → Über** erscheint der Splash aus
 [SplashScreenPython](https://github.com/lCRAMl/SplashScreenPython) mit Version und Commit.
 

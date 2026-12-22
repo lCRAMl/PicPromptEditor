@@ -30,7 +30,7 @@ Alles Weitere steht hier und in [ARCHITECTURE.md](ARCHITECTURE.md).
 * Konfigurationsdialog neu auf `HaloDialog`, mit Seite "Pfade und Protokoll"
   (Bootstrap-Werte) und "Splash"; Einstellungen ohne Wirkung ausgeblendet.
 * Splash (`app/gui/splash.py`, Video `splash_ChristinaRicci.webp` aus
-  SplashScreenPython) beim Start und unter Hilfe > Ueber; `AUTOBUILD.py` rechnet
+  SplashScreenPython) nur unter Hilfe > Ueber, nicht beim Start; `AUTOBUILD.py` rechnet
   den Text ins Video wie im APIImageGenerator.
 * Vier gemeldete Fehler behoben, je ein Test in `tests/test_gemeldete_fehler.py`:
   `TimeoutError` beim Beenden, `'code' object is not iterable` in der

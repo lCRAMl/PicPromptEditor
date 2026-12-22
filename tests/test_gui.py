@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import pytest
 from PIL import Image
-from PyQt6.QtGui import QPixmap
+from PyQt6.QtGui import QAction, QPixmap
 
 from app.application import Application
 from app.config.bootstrap import BootstrapConfig, save_bootstrap
@@ -402,6 +402,34 @@ class TestMainWindow:
             window._open_newest_pairs()
             assert window._tabs.currentWidget() is newest
             assert window._tabs.count() == count
+        finally:
+            window.close()
+
+    def test_splash_kommt_nur_ueber_hilfe(self, qapp, running_app, monkeypatch) -> None:
+        """Beim Start kein Splash; Hilfe > Ueber (F1) zeigt ihn."""
+        import app.gui.splash as splash_module
+        from app.config.schema import SETTINGS
+        from app.gui.main_window import MainWindow
+
+        aufrufe = []
+        monkeypatch.setattr(
+            splash_module, "show_splash", lambda parent, settings: aufrufe.append(parent)
+        )
+        assert "ui.splash_on_startup" not in SETTINGS
+
+        window = MainWindow(running_app)
+        try:
+            window.show()
+            # Der fruehere Start-Splash kam 150 ms nach show(); deutlich laenger warten.
+            pump_until(qapp, lambda: bool(aufrufe), 800)
+            assert aufrufe == [], "beim Programmstart darf kein Splash kommen"
+
+            hilfe = next(
+                action for action in window.findChildren(QAction)
+                if action.shortcut().toString() == "F1"
+            )
+            hilfe.trigger()
+            assert aufrufe == [window]
         finally:
             window.close()
 
