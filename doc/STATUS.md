@@ -32,6 +32,10 @@ Alles Weitere steht hier und in [ARCHITECTURE.md](ARCHITECTURE.md).
 * Splash (`app/gui/splash.py`, Video `splash_ChristinaRicci.webp` aus
   SplashScreenPython) nur unter Hilfe > Ueber, nicht beim Start; `AUTOBUILD.py` rechnet
   den Text ins Video wie im APIImageGenerator.
+* Jedes Sortierfeld (Bibliothek, feste Tabs, Ergebnistabs) startet mit
+  **"Neueste zuerst"** (Zeitstempel des Bildes, `ThumbnailModel.DEFAULT_SORT`).
+  Das loest die fruehere Vorgabe "Wie geliefert" ab (M10, Punkt 16); die
+  bleibt waehlbar, etwa fuer die Relevanz einer Aehnlichkeitssuche.
 * Vier gemeldete Fehler behoben, je ein Test in `tests/test_gemeldete_fehler.py`:
   `TimeoutError` beim Beenden, `'code' object is not iterable` in der
   Aehnlichkeit, beschaedigte Bilder als NAS-Fehler (und bei jedem Hinsehen neu

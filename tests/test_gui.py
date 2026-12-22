@@ -405,6 +405,20 @@ class TestMainWindow:
         finally:
             window.close()
 
+    def test_alle_sortierfelder_starten_mit_neueste_zuerst(self, qapp, running_app) -> None:
+        from app.gui.library.explorer_panel import ExplorerPanel
+        from app.gui.main_window import MainWindow
+
+        window = MainWindow(running_app)
+        try:
+            panels = window.findChildren(ExplorerPanel)
+            # Bibliothek und die beiden festen Tabs.
+            assert len(panels) >= 3
+            for panel in panels:
+                assert panel.sort_box.currentText() == "Neueste zuerst"
+        finally:
+            window.close()
+
     def test_splash_kommt_nur_ueber_hilfe(self, qapp, running_app, monkeypatch) -> None:
         """Beim Start kein Splash; Hilfe > Ueber (F1) zeigt ihn."""
         import app.gui.splash as splash_module

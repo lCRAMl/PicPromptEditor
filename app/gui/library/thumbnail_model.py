@@ -106,11 +106,10 @@ class ThumbnailModel(QAbstractListModel):
     #: Sortierschluessel: Anzeigename -> (Feld, absteigend).
     #: Die Reihenfolge ist die des Auswahlfeldes.
     #:
-    #: Der erste Eintrag ist die VORGABE und sortiert NICHT um. Das ist
-    #: wesentlich: eine Aehnlichkeitssuche liefert nach Relevanz, die Ansicht
-    #: "neueste Paare" nach Zeitstempel. Wuerde die Ansicht ungefragt nach
-    #: Namen sortieren, waere genau die Ordnung zerstoert, derentwegen die
-    #: Abfrage gestellt wurde.
+    #: Der erste Eintrag sortiert NICHT um, sondern stellt die Reihenfolge der
+    #: Abfrage wieder her: eine Aehnlichkeitssuche liefert nach Relevanz, die
+    #: Ansicht "neueste Paare" nach dem Zeitstempel des Prompts. Vorgewaehlt
+    #: ist er aber nicht mehr, sondern DEFAULT_SORT.
     SORT_ORDERS: tuple[tuple[str, str, bool], ...] = (
         ("Wie geliefert", "", False),
         ("Name (A-Z)", "filename", False),
@@ -121,6 +120,11 @@ class ThumbnailModel(QAbstractListModel):
         ("Kleinste zuerst", "file_size", False),
         ("Mit Prompt zuerst", "prompt_id", True),
     )
+
+    #: Die Sortierung, mit der jedes Sortierfeld startet: Bibliothek, die
+    #: festen Tabs und jeder Ergebnistab. Neueste zuerst (Zeitstempel des
+    #: Bildes); "Wie geliefert" bleibt waehlbar.
+    DEFAULT_SORT: int = [entry[0] for entry in SORT_ORDERS].index("Neueste zuerst")
 
     def sort_items(self, index: int) -> None:
         """Sortiert die vorhandenen Ergebnisse um.

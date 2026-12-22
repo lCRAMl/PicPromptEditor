@@ -57,11 +57,12 @@ class ExplorerPanel(QWidget):
         self._origin.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         self._origin.setVisible(show_origin)
 
-        # Sortierung. Die Reihenfolge, in der die Datenbank liefert, ist fuer
-        # den Betrachter willkuerlich; bei tausend Bildern in einem Ordner ist
-        # "neueste zuerst" oft das, was man sucht.
+        # Sortierung. Ueberall vorgewaehlt: neueste zuerst. Die Reihenfolge der
+        # Abfrage ("Wie geliefert") bleibt waehlbar, etwa fuer die Relevanz
+        # einer Aehnlichkeitssuche.
         self._sort = Dropdown()
         self._sort.addItems([label for label, _f, _d in ThumbnailModel.SORT_ORDERS])
+        self._sort.setCurrentIndex(ThumbnailModel.DEFAULT_SORT)
         self._sort.setToolTip("Sortierung der angezeigten Bilder")
         self._sort.currentIndexChanged.connect(self._on_sort)
 
@@ -105,7 +106,7 @@ class ExplorerPanel(QWidget):
         self.view.thumbnail_model.set_results(results)
         # Die gewaehlte Sortierung gilt weiter, auch fuer das naechste
         # Ergebnis - sonst muesste man sie nach jedem Ordnerklick neu setzen.
-        # Bei "Wie geliefert" (Vorgabe) bleibt die Reihenfolge der Abfrage.
+        # Bei "Wie geliefert" bleibt die Reihenfolge der Abfrage.
         if self._sort.currentIndex() > 0:
             self.view.thumbnail_model.sort_items(self._sort.currentIndex())
         self._origin.setText(results.origin + "  -  " + str(len(results)) + " Bilder")

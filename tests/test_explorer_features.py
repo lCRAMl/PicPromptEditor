@@ -144,6 +144,48 @@ class TestSortierung:
         assert self._namen(modell) == vorher
 
 
+class TestVorgabeNeuesteZuerst:
+    """Jedes Sortierfeld startet mit "Neueste zuerst"; "Wie geliefert" bleibt waehlbar."""
+
+    @pytest.fixture
+    def panel(self, qapp):
+        from types import SimpleNamespace
+
+        from app.gui.library.explorer_panel import ExplorerPanel
+
+        anwendung = SimpleNamespace(
+            image_service=SimpleNamespace(request_thumbnails=lambda items: None)
+        )
+        widget = ExplorerPanel(anwendung, LIGHT, SelectionService())
+        widget.set_results(
+            ResultSet(
+                items=[
+                    make_item(1, "alpha.jpg", modified=100.0),
+                    make_item(2, "charlie.jpg", modified=300.0),
+                    make_item(3, "bravo.jpg", modified=200.0),
+                ],
+                origin="test",
+            )
+        )
+        yield widget
+        widget.deleteLater()
+
+    @staticmethod
+    def _namen(panel) -> list[str]:
+        return [item.filename for item in panel.model.items_in_range(0, 99)]
+
+    def test_vorgabe_ist_neueste_zuerst(self, panel) -> None:
+        assert ThumbnailModel.SORT_ORDERS[ThumbnailModel.DEFAULT_SORT][0] == "Neueste zuerst"
+        assert panel.sort_box.currentIndex() == ThumbnailModel.DEFAULT_SORT
+
+    def test_ergebnis_kommt_neueste_zuerst(self, panel) -> None:
+        assert self._namen(panel) == ["charlie.jpg", "bravo.jpg", "alpha.jpg"]
+
+    def test_wie_geliefert_bleibt_waehlbar(self, panel) -> None:
+        panel.sort_box.setCurrentIndex(0)
+        assert self._namen(panel) == ["alpha.jpg", "charlie.jpg", "bravo.jpg"]
+
+
 class TestPromptsymbol:
     """Das Symbol zeichnet der Delegate selbst - das VS-Code-Iconset ist entfallen."""
 
