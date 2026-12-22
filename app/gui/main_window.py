@@ -1,15 +1,25 @@
 """Hauptfenster.
 
-Aufbau nach Spezifikation 01: ein festes, nicht schliessbares Tab [Bibliothek]
+Aufbau: eine Tableiste aus QtControlsPyRS (HaloTabWidget) mit drei festen
+Tabs - Bibliothek, Neueste Prompt-Paare, Neueste Vorlagen - und dahinter den
+schliessbaren fuer Detailansicht, Suchergebnisse, Vergleich und Evolution.
 
-    +------------+----------------------+-------------+
-    | Ordnerbaum |    Prompt Editor     | Bildansicht |
-    +------------+----------------------+-------------+
-    |             Thumbnail Explorer                  |
-    +-------------------------------------------------+
+Der Bibliothekstab:
 
-Dazu dynamische Tabs fuer Suchergebnisse und Bilddetails; Vergleich (M5) und
-Evolution (M6) reihen sich spaeter in dieselbe Verwaltung ein.
+    +-----------+----------------------------------------------+
+    |           |  Volltextsuche in den Prompts                |
+    |  Ordner-  +------------------------+---------------------+
+    |  baum     |  Sortierung [....]     |  Bildvorschau       |
+    |           |  Kachelraster          |                     |
+    |  (ganze   |                        +---------------------+
+    |   Hoehe)  |                        |  Prompt             |
+    +-----------+------------------------+---------------------+
+
+Der Ordnerbaum (HaloFolderList) belegt die ganze linke Seite. Ein Doppelklick
+auf eine Kachel oeffnet das Bild in einem eigenen Tab. Die beiden "Neueste"-
+Tabs sind Ergebnistabs (Kachelraster links, Bild und Prompt rechts
+untereinander), die beim Start geladen und nach jedem Abgleich aufgefrischt
+werden.
 
 Das Fenster enthaelt keine Fachlogik. Es verbindet Widgets mit Services und
 uebersetzt Benutzeraktionen in Serviceaufrufe - kein SQL, kein Dateizugriff,
@@ -18,15 +28,13 @@ keine Analyse.
 
 from __future__ import annotations
 
-from PyQt6.QtCore import QByteArray, QSettings, QSize, Qt, QTimer
+from PyQt6.QtCore import QByteArray, Qt, QTimer
 from PyQt6.QtGui import QAction, QCloseEvent, QKeySequence
 from PyQt6.QtWidgets import (
     QApplication,
     QFileDialog,
     QMainWindow,
-    QMessageBox,
     QSplitter,
-    QTabWidget,
     QVBoxLayout,
     QWidget,
 )
@@ -34,21 +42,30 @@ from PyQt6.QtWidgets import (
 from app import version_label
 from app.application import Application
 from app.dto.models import FolderNode, ImageItem, ResultSet, ScanStats
+from app.gui.colors import ColorScheme
+from app.gui.common import controls
+from app.gui.common.controls import Tabs, set_accent
 from app.gui.common.preview import PreviewController
 from app.gui.common.search_bar import SCOPE_FOLDER, SearchBar
 from app.gui.library.explorer_panel import ExplorerPanel
 from app.gui.library.folder_tree import FolderTree
+from app.gui.library.grid_snap import GridSnapper
 from app.gui.status.problem_dialog import ProblemDialog
 from app.gui.status.status_bar import StatusBar
 from app.gui.tabs.detail_tab import DetailTab
-from app.gui.tabs.result_tab import ResultTab
+from app.gui.tabs.result_tab import ResultTab, _snap_enabled
 from app.gui.tabs.tab_manager import TabManager
-from app.gui.theme import ThemeManager
 
 LIBRARY_TAB = 0
+NEWEST_TAB = 1
+TEMPLATES_TAB = 2
 
-#: Ruhezeit, bevor die Fensterbreite eingerastet wird.
-SNAP_DELAY_MS = 250
+#: Schluessel und Titel der beiden festen Ergebnistabs.
+NEWEST_KEY, NEWEST_TITLE = "newest", "Neueste Prompt-Paare"
+TEMPLATES_KEY, TEMPLATES_TITLE = "templates", "Neueste Vorlagen"
+
+#: Namen der Teiler im gespeicherten Fensterzustand.
+SPLITTERS = ("library", "content", "preview")
 
 
 def _folder_label(node: FolderNode) -> str:
@@ -87,16 +104,11 @@ class MainWindow(QMainWindow):
         self._evolution = application.evolution_service
         self._watch = application.watch_service
         self._nas_warned = False
-        self._snapping = False
-        #: Feuert erst, wenn die Groessenaenderung zur Ruhe gekommen ist.
-        self._snap_timer = QTimer(self)
-        self._snap_timer.setSingleShot(True)
-        self._snap_timer.setInterval(SNAP_DELAY_MS)
-        self._snap_timer.timeout.connect(self._snap_width)
 
-        self._theme = ThemeManager(self._settings.get_str("ui.theme"), self._settings)
+        self._colors = ColorScheme(self._settings.get_str("ui.theme"), self._settings)
         self._current_folder: FolderNode | None = None
         self._pending_search: tuple[str, str] | None = None
+        self._splash = None
 
         self.setWindowTitle(version_label())
         self.resize(1600, 1000)
@@ -104,6 +116,7 @@ class MainWindow(QMainWindow):
         self._build_ui()
         self._build_menu()
         self._connect_services()
+        self._apply_accent(self._colors.palette)
         self._restore_geometry()
 
         # Zweites Netz: closeEvent laeuft nur, wenn das FENSTER geschlossen
@@ -115,7 +128,6 @@ class MainWindow(QMainWindow):
             instance.aboutToQuit.connect(self._save_geometry)
 
         self._apply_window_icon()
-        QTimer.singleShot(0, self._apply_size_increment)
 
         self._system.start()
         self._watch.start()
@@ -123,23 +135,20 @@ class MainWindow(QMainWindow):
 
     # Aufbau -------------------------------------------------------------------
 
+    @property
+    def colors(self) -> ColorScheme:
+        return self._colors
+
     def _build_ui(self) -> None:
-        palette = self._theme.palette
+        palette = self._colors.palette
         tile = self._settings.get_int("thumbnails.default_size")
         font_size = self._settings.get_int("ui.editor_font_size")
 
-        self._tabs = QTabWidget()
+        self._tabs = Tabs()
         self._tabs.setTabsClosable(True)
-        self._tabs.setDocumentMode(True)
-        self._tabs.setMovable(True)
-        # Ein benannter Behaelter um die Tableiste - er traegt den Rahmen des
-        # Programms. Direkt am Tab-Widget geht es nicht: es laeuft im
-        # Dokumentmodus, und dort zeichnet Qt grundsaetzlich keinen Rahmen um
-        # den Inhaltsbereich. Genau deshalb hatte das Fenster keine Aussenlinie.
         rahmen = QWidget()
-        rahmen.setObjectName("fensterRahmen")
         rahmen_layout = QVBoxLayout(rahmen)
-        rahmen_layout.setContentsMargins(1, 1, 1, 1)
+        rahmen_layout.setContentsMargins(6, 4, 6, 0)
         rahmen_layout.setSpacing(0)
         rahmen_layout.addWidget(self._tabs)
         self.setCentralWidget(rahmen)
@@ -155,51 +164,83 @@ class MainWindow(QMainWindow):
         self._search = SearchBar(self._settings.get_int("search.debounce_ms"))
         self._search.set_folder_scope_enabled(False)
 
-        top = QSplitter(Qt.Orientation.Horizontal)
-        top.addWidget(self._folder_tree)
-        top.addWidget(self._preview.editor_panel())
-        top.addWidget(self._preview.image_view)
-        top.setStretchFactor(0, 1)
-        top.setStretchFactor(1, 3)
-        top.setStretchFactor(2, 2)
-        top.setSizes([260, 700, 500])
-        self._top_splitter = top
+        preview = QSplitter(Qt.Orientation.Vertical)
+        preview.addWidget(self._preview.image_view)
+        preview.addWidget(self._preview.editor_panel())
+        preview.setStretchFactor(0, 3)
+        preview.setStretchFactor(1, 2)
+        preview.setSizes([480, 360])
 
-        bottom = QWidget()
-        bottom_layout = QVBoxLayout(bottom)
-        bottom_layout.setContentsMargins(0, 0, 0, 0)
-        bottom_layout.setSpacing(2)
-        bottom_layout.addWidget(self._search)
-        bottom_layout.addWidget(self._explorer, 1)
+        content = QSplitter(Qt.Orientation.Horizontal)
+        content.addWidget(self._explorer)
+        content.addWidget(preview)
+        content.setStretchFactor(0, 3)
+        content.setStretchFactor(1, 2)
+        content.setSizes([880, 440])
 
-        library = QSplitter(Qt.Orientation.Vertical)
-        library.addWidget(top)
-        library.addWidget(bottom)
-        library.setStretchFactor(0, 3)
-        library.setStretchFactor(1, 2)
-        library.setSizes([600, 400])
-        self._main_splitter = library
+        right = QWidget()
+        right_layout = QVBoxLayout(right)
+        right_layout.setContentsMargins(0, 0, 0, 0)
+        right_layout.setSpacing(4)
+        right_layout.addWidget(self._search)
+        right_layout.addWidget(content, 1)
+
+        library = QSplitter(Qt.Orientation.Horizontal)
+        library.addWidget(self._folder_tree)
+        library.addWidget(right)
+        library.setStretchFactor(0, 0)
+        library.setStretchFactor(1, 1)
+        library.setSizes([280, 1300])
+        library.setChildrenCollapsible(False)
+
+        self._splitters: dict[str, QSplitter] = {
+            "library": library,
+            "content": content,
+            "preview": preview,
+        }
+        # Der Teiler neben dem Raster rastet auf ganze Kachelspalten ein, wie
+        # in den Ergebnistabs.
+        self._snapper = GridSnapper(
+            content, self._explorer.view, index=0,
+            enabled=lambda: _snap_enabled(self._app), parent=self,
+        )
 
         self._tabs.addTab(library, "Bibliothek")
-        bar = self._tabs.tabBar()
-        bar.setTabButton(LIBRARY_TAB, bar.ButtonPosition.RightSide, None)
+        self._tabs.setTabClosable(LIBRARY_TAB, False)
+
+        # --- Feste Ergebnistabs -------------------------------------------------
+        self._newest_tab = self._make_fixed_tab(NEWEST_KEY, NEWEST_TITLE)
+        self._templates_tab = self._make_fixed_tab(TEMPLATES_KEY, TEMPLATES_TITLE)
 
         self._tab_manager = TabManager(self._tabs, self)
-        # Rueckt das Schliesskreuz an den Tabrand. Qt kennt nur zwei Zustaende:
-        # ohne Formatvorlage haelt es starr dreizehn Bildpunkte frei - genug
-        # Platz fuer ein zweites Symbol, was wie ein Versehen aussieht -, mit
-        # Formatvorlage einen. Ein eigener Knopf koennte jeden Wert dazwischen,
-        # brachte aber die Anwendung beim Anklicken zum Absturz; Qts eigener
-        # Knopf laeuft ueber tabCloseRequested und ist erprobt.
-        # Das Innenmass der Tabs steht im globalen Stylesheet
-        # (app/gui/theme.py, style_sheet). Ein zweites Stylesheet am
-        # Widget haette dort die Akzentlinie ueber dem aktiven Tab
-        # verdraengt - zwei Regelsaetze fuer dieselben Tabs sind eine
-        # Falle, die erst beim Themewechsel auffaellt.
 
         self._status = StatusBar(palette, self)
         self.setStatusBar(self._status)
         self._status.problems_requested.connect(self._show_problems)
+
+    def _make_fixed_tab(self, key: str, title: str) -> ResultTab:
+        tab = ResultTab(
+            self._app,
+            self._colors.palette,
+            self._selection,
+            title=title,
+            key=key,
+            tile_size=self._explorer.view.tile_size,
+            font_size=self._settings.get_int("ui.editor_font_size"),
+        )
+        tab.context_action.connect(self._on_image_action)
+        tab.item_activated.connect(self._open_detail_tab)
+        tab.preview.segment_action.connect(self._on_segment_action)
+        index = self._tabs.addTab(tab, title)
+        self._tabs.setTabClosable(index, False)
+        return tab
+
+    def fixed_tabs(self) -> list[ResultTab]:
+        return [self._newest_tab, self._templates_tab]
+
+    def _result_views(self) -> list[QWidget]:
+        """Alle Tabs mit Kachelraster oder Vorschau - feste und dynamische."""
+        return [*self.fixed_tabs(), *self._tab_manager.dynamic_widgets()]
 
     def _build_menu(self) -> None:
         file_menu = self.menuBar().addMenu("&Datei")
@@ -230,9 +271,7 @@ class MainWindow(QMainWindow):
         cancel.setEnabled(False)
         index_menu.addAction(cancel)
         # Ein laufender Abgleich soll im Menue ablesbar sein: Abbrechen ist nur
-        # dann waehlbar, Starten nur sonst. Der Dienst weist einen Doppelstart
-        # zwar ohnehin ab, aber ein Menuepunkt, der nichts tut, ist eine
-        # schlechte Auskunft.
+        # dann waehlbar, Starten nur sonst.
         self._scan_actions = (scan, reindex)
         self._cancel_action = cancel
         index_menu.addSeparator()
@@ -240,11 +279,11 @@ class MainWindow(QMainWindow):
         probe.triggered.connect(lambda: self._watch.probe_now())
         index_menu.addAction(probe)
         index_menu.addSeparator()
-        newest = QAction("Neueste Prompt-Paare in neuem Tab", self)
+        newest = QAction("Neueste Prompt-Paare", self)
         newest.setShortcut("Ctrl+N")
         newest.triggered.connect(self._open_newest_pairs)
         index_menu.addAction(newest)
-        templates = QAction("Neueste Vorlagen in neuem Tab", self)
+        templates = QAction("Neueste Vorlagen", self)
         templates.setShortcut("Ctrl+Shift+N")
         templates.triggered.connect(self._open_newest_templates)
         index_menu.addAction(templates)
@@ -256,7 +295,7 @@ class MainWindow(QMainWindow):
         search_menu = self.menuBar().addMenu("&Suchen")
         focus_search = QAction("Suchfeld fokussieren", self)
         focus_search.setShortcut(QKeySequence.StandardKey.Find)
-        focus_search.triggered.connect(self._search.focus)
+        focus_search.triggered.connect(self._focus_search)
         search_menu.addAction(focus_search)
         open_tab = QAction("Ergebnis in neuem Tab oeffnen", self)
         open_tab.setShortcut("Ctrl+Return")
@@ -268,6 +307,14 @@ class MainWindow(QMainWindow):
             action = QAction(label, self)
             action.triggered.connect(lambda _checked=False, s=size: self._set_tile_size(s))
             view_menu.addAction(action)
+        view_menu.addSeparator()
+        scheme_menu = view_menu.addMenu("Farbschema")
+        for label, value in (("Wie Windows", "system"), ("Hell", "light"), ("Dunkel", "dark")):
+            action = QAction(label, self)
+            action.triggered.connect(
+                lambda _checked=False, v=value: self._settings.set("ui.theme", v)
+            )
+            scheme_menu.addAction(action)
         view_menu.addSeparator()
         close_tabs = QAction("Alle Zusatztabs schliessen", self)
         close_tabs.triggered.connect(self._tab_manager.close_all)
@@ -282,10 +329,6 @@ class MainWindow(QMainWindow):
         parse.triggered.connect(lambda: self._analysis.start_parsing())
         analysis_menu.addAction(parse)
         # Jeder Lauf bekommt seinen eigenen Abbruch, und der Name sagt welchen.
-        # "Analyse abbrechen" stand hier allein und traf nur das Zerlegen -
-        # ausgerechnet die beiden Laeufe, die auf einer grossen Bibliothek
-        # Minuten dauern, liessen sich nicht anhalten, obwohl die Dienste
-        # cancel_analysis() und cancel_build() die ganze Zeit anboten.
         cancel_parse = QAction("Zerlegen abbrechen", self)
         cancel_parse.triggered.connect(self._analysis.cancel_parsing)
         analysis_menu.addAction(cancel_parse)
@@ -319,6 +362,12 @@ class MainWindow(QMainWindow):
         self._action_compare.setEnabled(False)
         self._action_compare.triggered.connect(self._start_compare)
         compare_menu.addAction(self._action_compare)
+
+        help_menu = self.menuBar().addMenu("&Hilfe")
+        about = QAction("Ueber PicPromptEditor...", self)
+        about.setShortcut("F1")
+        about.triggered.connect(self.show_splash)
+        help_menu.addAction(about)
 
     def _connect_services(self) -> None:
         self._folder_tree.folder_selected.connect(self._on_folder_selected)
@@ -372,22 +421,53 @@ class MainWindow(QMainWindow):
         self._app.jobs.activity_changed.connect(self._status.set_activity)
         self._system.status_changed.connect(self._status.set_status)
 
-        self._theme.palette_changed.connect(self._on_palette_changed)
-        self._settings.subscribe("ui.theme", lambda _k, v: self._theme.set_preference(str(v)))
+        self._colors.palette_changed.connect(self._on_palette_changed)
+        self._settings.subscribe("ui.theme", lambda _k, v: self._colors.set_preference(str(v)))
+        for key in ("ui.color_accent", "ui.color_segment_rare", "ui.color_segment_common",
+                    "ui.color_segment_negative"):
+            self._settings.subscribe(key, lambda _k, _v: self._colors.refresh())
         self._settings.subscribe(
             "search.debounce_ms", lambda _k, v: self._search.set_debounce(int(v))
+        )
+        self._settings.subscribe(
+            "ui.show_folder_counts", lambda _k, v: self._folder_tree.set_show_counts(bool(v))
         )
 
     # Start --------------------------------------------------------------------
 
     def _initial_load(self) -> None:
         self._images.load_folder_tree_async()
+        self.refresh_newest_tabs()
         if self._settings.get_bool("index.scan_on_startup") and self._index.roots():
             self._index.start_scan()
         elif not self._index.roots():
             self._status.set_origin(
                 "Kein Bibliotheksordner konfiguriert - Datei / Bibliotheksordner hinzufuegen"
             )
+
+    def start_splash_if_enabled(self) -> None:
+        """Vom Programmstart aufgerufen, nachdem das Fenster zu sehen ist."""
+        if self._settings.get_bool("ui.splash_on_startup"):
+            QTimer.singleShot(150, self.show_splash)
+
+    def show_splash(self) -> None:
+        """Der Splash mit Programmname, Version und Commit (Hilfe > Ueber)."""
+        from app.gui.splash import show_splash
+
+        try:
+            self._splash = show_splash(self, self._settings)
+        except Exception as exc:  # noqa: BLE001 - ein fehlendes Video ist kein Absturzgrund
+            self._app.reporter.warning(
+                "gui.splash", "Splash nicht anzeigbar", message_key="splash:failed",
+                details=str(exc),
+            )
+            self._status.showMessage("Splash nicht anzeigbar: " + str(exc), 6000, level="warning")
+
+    def refresh_newest_tabs(self) -> None:
+        """Laedt die beiden festen Tabs neu - beim Start und nach jedem Abgleich."""
+        limit = self._settings.get_int("search.max_results")
+        self._images.load_newest_pairs(limit, NEWEST_TITLE, self._newest_tab.set_results)
+        self._images.load_newest_templates(limit, TEMPLATES_TITLE, self._templates_tab.set_results)
 
     # Ordner -------------------------------------------------------------------
 
@@ -406,15 +486,11 @@ class MainWindow(QMainWindow):
             self._index.start_scan()
         elif action_id == "reveal":
             if not self._images.open_folder(node.path):
-                self._status.showMessage("Ordner nicht zu oeffnen: " + node.path, 5000)
+                self._status.showMessage("Ordner nicht zu oeffnen: " + node.path, 5000,
+                                         level="warning")
 
     def _open_folder_tab(self, node: FolderNode) -> None:
-        """Oeffnet den Ordner als eigenen Tab mit Kachelraster und Sortierung.
-
-        Derselbe Tab wie "Neueste Prompt-Paare", nur mit dem angeklickten Pfad
-        als Inhalt. Ersetzt "Inhalt mit Unterordnern anzeigen" - das wurde nie
-        gebraucht, ein zweiter Blick auf denselben Ordner dagegen staendig.
-        """
+        """Oeffnet den Ordner als eigenen Tab mit Kachelraster und Vorschau."""
         key = "folder:" + str(node.id)
         if self._tab_manager.focus(key):
             return
@@ -424,14 +500,12 @@ class MainWindow(QMainWindow):
     # Ergebnisse ---------------------------------------------------------------
 
     def _on_results(self, results: ResultSet) -> None:
-        """Ergebnisse des Bibliothekstabs.
-
-        Suchergebnisse laufen ueber _on_search_results in einen eigenen Tab und
-        kommen hier nicht an.
-        """
+        """Ergebnisse des Bibliothekstabs (Ordner oder Suche)."""
         self._explorer.set_results(results)
         self._status.set_origin(results.origin + "  -  " + str(len(results)) + " Bilder")
-        if not results.items:
+        if results.items:
+            self._explorer.view.setCurrentIndex(self._explorer.model.index(0))
+        else:
             self._preview.clear()
 
     def _on_thumbnails(self, batch: list) -> None:
@@ -441,7 +515,7 @@ class MainWindow(QMainWindow):
         die es nicht kennt, deshalb ist das Verteilen an alle unbedenklich.
         """
         self._explorer.apply_thumbnails(batch)
-        for widget in self._tab_manager.dynamic_widgets():
+        for widget in self._result_views():
             apply_batch = getattr(widget, "apply_thumbnails", None)
             if apply_batch is not None:
                 apply_batch(batch)
@@ -478,7 +552,7 @@ class MainWindow(QMainWindow):
             self._app,
             item,
             font_size=self._settings.get_int("ui.editor_font_size"),
-            palette=self._theme.palette,
+            palette=self._colors.palette,
         )
         tab.context_action.connect(self._on_image_action)
         self._tab_manager.open(tab, key, item.filename)
@@ -499,7 +573,6 @@ class MainWindow(QMainWindow):
 
     # Segmente -----------------------------------------------------------------
 
-
     def _on_segment_results(self, _request_id: int, _digest: str, image_ids: list) -> None:
         text = getattr(self, "_pending_segment", "")
         shortened = text if len(text) <= 50 else text[:49] + "…"
@@ -507,9 +580,7 @@ class MainWindow(QMainWindow):
 
         if not image_ids:
             # Zwischen "Segment existiert, aber nur hier" und "war gar kein
-            # Segment" unterscheiden. Markiert der Benutzer zwei Saetze auf
-            # einmal, ist die Auswahl kein Segment - "keine weiteren
-            # Verwendungen" waere dann eine irrefuehrende Auskunft.
+            # Segment" unterscheiden.
             prompts, _images = self._analysis.segment_usage(text)
             if prompts == 0:
                 self._status.showMessage(
@@ -523,16 +594,24 @@ class MainWindow(QMainWindow):
         # Spezifikation 01: die Segmentsuche oeffnet ein eigenes Tab.
         self._open_result_tab("segment:" + text, label, list(image_ids))
 
+    def _current_preview_item(self) -> ImageItem | None:
+        """Das Bild der Vorschau im aktiven Tab - Bibliothek oder Ergebnistab."""
+        widget = self._tabs.currentWidget()
+        preview = getattr(widget, "preview", None)
+        if preview is not None and preview.current_item is not None:
+            return preview.current_item
+        return self._preview.current_item
+
     def _on_segment_action(self, action_id: str, text: str) -> None:
         if action_id == "search_segment" and text.strip():
             self._pending_segment = text.strip()
             self._analysis.search_segment_async(text)
         elif action_id == "similar":
-            item = self._preview.current_item
+            item = self._current_preview_item()
             if item is not None and item.prompt_id is not None:
                 self._request_similar(item)
         elif action_id == "evolution":
-            item = self._preview.current_item
+            item = self._current_preview_item()
             if item is not None:
                 self._show_evolution(item)
 
@@ -577,42 +656,30 @@ class MainWindow(QMainWindow):
         self._open_result_tab("similar:" + name, "Aehnlich zu " + name, list(image_ids))
 
     def _open_newest_pairs(self) -> None:
-        """Was zuletzt entstanden ist - bibliotheksweit, in einem eigenen Tab.
-
-        Der Ordnerbaum beantwortet die Frage "was liegt wo"; diese Ansicht
-        beantwortet "was ist neu", und dafuer ist die Ordnerstruktur im Weg.
-        Sortiert wird nach dem Zeitstempel des Prompts, und der Tab bringt sein
-        eigenes Sortierfeld mit.
-        """
-        limit = self._settings.get_int("search.max_results")
-        key = "newest"
-        label = "Neueste Prompt-Paare"
-        if self._tab_manager.focus(key):
-            return
-        tab = self._make_result_tab(key, label)
-        self._images.load_newest_pairs(limit, label, tab.set_results)
+        """Holt den festen Tab "Neueste Prompt-Paare" nach vorn und frischt ihn auf."""
+        self._tabs.setCurrentWidget(self._newest_tab)
+        self._images.load_newest_pairs(
+            self._settings.get_int("search.max_results"), NEWEST_TITLE,
+            self._newest_tab.set_results,
+        )
 
     def _open_newest_templates(self) -> None:
-        """Was direkt in den Namensordnern liegt - die Vorlagen.
+        """Holt den festen Tab "Neueste Vorlagen" nach vorn und frischt ihn auf.
 
         Gegenstueck zu "Neueste Prompt-Paare": dort das laufende Ergebnis aus
-        den ai-Ordnern, hier das Ausgangsmaterial eine Ebene darueber. Bilder
-        aus Unterordnern bleiben aussen vor, sonst waere es dieselbe Ansicht.
+        den ai-Ordnern, hier das Ausgangsmaterial eine Ebene darueber.
         """
-        key = "templates"
-        label = "Neueste Vorlagen"
-        if self._tab_manager.focus(key):
-            return
-        tab = self._make_result_tab(key, label)
+        self._tabs.setCurrentWidget(self._templates_tab)
         self._images.load_newest_templates(
-            self._settings.get_int("search.max_results"), label, tab.set_results
+            self._settings.get_int("search.max_results"), TEMPLATES_TITLE,
+            self._templates_tab.set_results,
         )
 
     def _make_result_tab(self, key: str, label: str) -> ResultTab:
-        """Ein Ergebnistab mit Kachelraster, Vorschau und Sortierfeld."""
+        """Ein schliessbarer Ergebnistab mit Kachelraster, Vorschau und Sortierfeld."""
         tab = ResultTab(
             self._app,
-            self._theme.palette,
+            self._colors.palette,
             self._selection,
             title=label,
             key=key,
@@ -664,7 +731,7 @@ class MainWindow(QMainWindow):
         tab = CompareTab(
             self._app,
             pair,
-            self._theme.palette,
+            self._colors.palette,
             font_size=self._settings.get_int("ui.editor_font_size"),
         )
         tab.context_action.connect(self._on_image_action)
@@ -672,7 +739,7 @@ class MainWindow(QMainWindow):
         self._tab_manager.open(tab, key, title)
 
     def _on_comparison_failed(self, message: str) -> None:
-        self._status.showMessage(message, 7000)
+        self._status.showMessage(message, 7000, level="warning")
 
     # Evolution ----------------------------------------------------------------
 
@@ -694,7 +761,7 @@ class MainWindow(QMainWindow):
         tab = EvolutionTab(
             self._app,
             tree,
-            self._theme.palette,
+            self._colors.palette,
             font_size=self._settings.get_int("ui.editor_font_size"),
         )
         tab.context_action.connect(self._on_image_action)
@@ -719,11 +786,7 @@ class MainWindow(QMainWindow):
     # Ueberwachung -------------------------------------------------------------
 
     def _on_auto_sync(self, reason: str) -> None:
-        """Ein Abgleich, den der Benutzer nicht angestossen hat.
-
-        Er soll ihn bemerken, aber nicht bei der Arbeit gestoert werden -
-        deshalb die Statuszeile und kein Dialog.
-        """
+        """Ein Abgleich, den der Benutzer nicht angestossen hat: Statuszeile, kein Dialog."""
         label = {
             "periodic": "Turnusmaessiger Abgleich laeuft",
             "watcher": "Aenderung erkannt, Abgleich laeuft",
@@ -731,13 +794,7 @@ class MainWindow(QMainWindow):
         self._status.showMessage(label, 5000)
 
     def _on_nas_state(self, state: dict) -> None:
-        """Meldet nur echte Wechsel.
-
-        Die erste Pruefung nach dem Start aendert den Zustand von "noch nichts
-        geprueft" auf "erreichbar". Das ist kein Ereignis, ueber das jemand
-        unterrichtet werden will - eine Entwarnung wird nur gemeldet, wenn
-        vorher tatsaechlich gewarnt wurde.
-        """
+        """Meldet nur echte Wechsel; eine Entwarnung nur nach einer Warnung."""
         unreachable = [root for root, value in state.items() if value == "open"]
         if unreachable:
             self._nas_warned = True
@@ -745,6 +802,7 @@ class MainWindow(QMainWindow):
                 "NAS nicht erreichbar: " + ", ".join(unreachable)
                 + " - Suche und Analyse laufen mit lokalen Daten weiter",
                 10000,
+                level="warning",
             )
         elif self._nas_warned:
             self._nas_warned = False
@@ -754,10 +812,9 @@ class MainWindow(QMainWindow):
     def _show_settings(self) -> None:
         from app.gui.dialogs.settings_dialog import SettingsDialog
 
-        # Der ThemeManager wird uebergeben, damit eine geaenderte Farbe sofort
-        # erscheint: der Dialog laesst die Palette danach neu aufloesen, und
-        # palette_changed traegt sie in alle offenen Tabs.
-        SettingsDialog(self._settings, self._analysis, self, theme=self._theme).exec()
+        # Die Farbverwaltung geht mit, damit eine geaenderte Farbe sofort
+        # erscheint: palette_changed traegt sie in alle offenen Tabs.
+        SettingsDialog(self._settings, self._analysis, self, colors=self._colors).exec()
 
     def _show_scan_history(self) -> None:
         from app.gui.dialogs.scan_history_dialog import ScanHistoryDialog
@@ -776,12 +833,16 @@ class MainWindow(QMainWindow):
 
     def _toggle_highlighting(self, enabled: bool) -> None:
         self._preview.editor.highlighter.set_enabled(enabled)
-        for widget in self._tab_manager.dynamic_widgets():
+        for widget in self._result_views():
             preview = getattr(widget, "preview", None)
             if preview is not None:
                 preview.editor.highlighter.set_enabled(enabled)
 
     # Suche --------------------------------------------------------------------
+
+    def _focus_search(self) -> None:
+        self._tabs.setCurrentIndex(LIBRARY_TAB)
+        self._search.focus()
 
     def _on_search_requested(self, text: str, scope: str) -> None:
         folder_ids = None
@@ -815,12 +876,7 @@ class MainWindow(QMainWindow):
         )
 
     def _open_search_tab(self) -> None:
-        """Haelt das aktuelle Ergebnis in einem eigenen Tab fest.
-
-        Spezifikation 01 verlangt eigene Tabs fuer Suchergebnisse. Der Tab wird
-        bewusst erst auf Anforderung erzeugt: bei jeder Tastatureingabe einen
-        aufzumachen waere unbrauchbar.
-        """
+        """Haelt das aktuelle Ergebnis der Bibliothek in einem eigenen Tab fest."""
         if self._explorer.item_count() == 0:
             self._status.showMessage("Kein Ergebnis zum Festhalten", 3000)
             return
@@ -830,37 +886,19 @@ class MainWindow(QMainWindow):
         if self._tab_manager.focus(key):
             return
 
-        tab = ResultTab(
-            self._app,
-            self._theme.palette,
-            self._selection,
-            title=origin,
-            key=key,
-            tile_size=self._explorer.view.tile_size,
-            font_size=self._settings.get_int("ui.editor_font_size"),
-        )
-        tab.context_action.connect(self._on_image_action)
-        tab.item_activated.connect(self._open_detail_tab)
-        tab.preview.segment_action.connect(self._on_segment_action)
-        tab.set_results(
-            ResultSet(items=self._explorer.model.items(), origin=origin)
-        )
-        self._tab_manager.open(tab, key, origin)
+        tab = self._make_result_tab(key, origin)
+        tab.set_results(ResultSet(items=self._explorer.model.items(), origin=origin))
         tab.explorer.refresh_visible()
 
     # Indexierung --------------------------------------------------------------
 
     def _on_analysis_failed(self, message: str) -> None:
-        """Sichtbar machen, dass nichts gerechnet wurde.
-
-        Ohne diese Meldung sah ein Fehlschlag aus wie "nichts zu tun" - die
-        Statusleiste meldete Erfolg, und der Fehler stand nur in der
-        Problemliste, in die niemand ohne Anlass sieht.
-        """
+        """Sichtbar machen, dass nichts gerechnet wurde."""
         self._status.set_progress(0, 0)
         self._status.showMessage(
             "Analyse fehlgeschlagen: " + message + " - Einzelheiten in der Problemliste",
             15000,
+            level="error",
         )
 
     def _on_scan_started(self, scan_type: str) -> None:
@@ -886,6 +924,9 @@ class MainWindow(QMainWindow):
         message = "Abgleich abgebrochen" if stats.cancelled else "Abgleich: " + stats.summary()
         self._status.showMessage(message, 8000)
         self._images.load_folder_tree_async()
+        # Was neu entstanden ist, steht sofort in den festen Tabs.
+        if not stats.cancelled:
+            self.refresh_newest_tabs()
         # Nicht auf den naechsten Abfragetakt warten: nach einem Abgleich
         # muessen Bild- und Promptzahl sofort stimmen.
         self._system.refresh()
@@ -894,18 +935,21 @@ class MainWindow(QMainWindow):
         self._analysis.start_parsing()
 
     def _confirm_reindex(self) -> None:
-        answer = QMessageBox.question(
+        answer = controls.ask(
             self,
             "Neu indizieren",
-            "Alle Dateien werden erneut eingelesen. Bei grossen Bibliotheken kann das"
-            " lange dauern.\n\nFortfahren?",
-            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
-            QMessageBox.StandardButton.No,
+            "Alle Dateien werden erneut eingelesen.",
+            "Bei grossen Bibliotheken kann das lange dauern.",
+            kind="warning",
+            buttons=(("yes", "Neu indizieren"), ("no", "Abbrechen")),
+            default="no",
         )
-        if answer == QMessageBox.StandardButton.Yes:
+        if answer == "yes":
             self._index.start_full_reindex()
 
     def _add_root(self) -> None:
+        # Dateidialoge bleiben bewusst die des Betriebssystems: Favoriten,
+        # Netzlaufwerke und Suche bietet nur er.
         directory = QFileDialog.getExistingDirectory(self, "Bibliotheksordner waehlen")
         if not directory:
             return
@@ -918,22 +962,23 @@ class MainWindow(QMainWindow):
 
     def _set_tile_size(self, size: int) -> None:
         self._explorer.set_tile_size(size)
-        for widget in self._tab_manager.dynamic_widgets():
+        for widget in self._result_views():
             widget.set_tile_size(size)
         self._images.set_display_size(size)
         self._settings.set("thumbnails.default_size", size)
 
-    def _on_palette_changed(self, palette) -> None:
-        """Neue Farben an ALLE Ansichten, auch die des Bibliothekstabs.
+    def _apply_accent(self, palette) -> None:
+        """Die Signalfarbe auf die Halo-Widgets legen, die sie als Konstante tragen."""
+        set_accent(self._tabs, palette.accent)
+        set_accent(self._folder_tree, palette.accent)
 
-        Der Prompt-Editor des Bibliothekstabs fehlte hier. Eine geaenderte
-        Hervorhebungsfarbe erschien dadurch in jedem geoeffneten Tab, nur nicht
-        dort, wo man sie zuerst sucht - im Hauptfenster.
-        """
+    def _on_palette_changed(self, palette) -> None:
+        """Neue Farben an ALLE Ansichten, auch die des Bibliothekstabs."""
+        self._apply_accent(palette)
         self._preview.set_palette_colors(palette)
         self._explorer.set_palette_colors(palette)
         self._status.set_palette_colors(palette)
-        for widget in self._tab_manager.dynamic_widgets():
+        for widget in self._result_views():
             widget.set_palette_colors(palette)
 
     def _show_problems(self) -> None:
@@ -941,18 +986,15 @@ class MainWindow(QMainWindow):
 
     # Fensterzustand -----------------------------------------------------------
 
-    def _qsettings(self) -> QSettings:
-        return QSettings("PicPromptEditor", "MainWindow")
-
     def _restore_geometry(self) -> None:
-        store = self._qsettings()
-        geometry = store.value("geometry")
-        if isinstance(geometry, QByteArray):
-            self.restoreGeometry(geometry)
-        for key, splitter in (("top", self._top_splitter), ("main", self._main_splitter)):
-            state = store.value("splitter/" + key)
-            if isinstance(state, QByteArray):
-                splitter.restoreState(state)
+        """Groesse, Lage und Teiler aus der Registry (SettingsService.window_state)."""
+        geometry = self._settings.window_state("geometry")
+        if geometry:
+            self.restoreGeometry(QByteArray(geometry))
+        for name in SPLITTERS:
+            state = self._settings.window_state("splitter." + name)
+            if state:
+                self._splitters[name].restoreState(QByteArray(state))
 
     def _save_geometry(self) -> None:
         """Merkt sich Groesse, Position und die Teilerpositionen.
@@ -960,33 +1002,14 @@ class MainWindow(QMainWindow):
         Ein maximiertes Fenster wird als solches gespeichert; saveGeometry
         haelt beides fest, den Maximierungszustand und die Groesse davor.
         """
-        store = self._qsettings()
-        store.setValue("geometry", self.saveGeometry())
-        store.setValue("splitter/top", self._top_splitter.saveState())
-        store.setValue("splitter/main", self._main_splitter.saveState())
-        store.sync()
-
-    def resizeEvent(self, event) -> None:  # noqa: N802 (Qt)
-        super().resizeEvent(event)
-        if not self._settings.get_bool("ui.snap_window_to_tiles"):
-            return
-        # NICHT waehrend des Ziehens korrigieren. Ein resize() bei jedem
-        # Ereignis laesst das Fenster unter dem Mauszeiger flackern, weil es
-        # gegen die Bewegung zurueckspringt. Der Zeitgeber wird bei jeder
-        # Groessenaenderung neu gestartet und feuert erst, wenn der Benutzer
-        # loslaesst.
-        self._snap_timer.start()
+        self._settings.set_window_state("geometry", bytes(self.saveGeometry()))
+        for name in SPLITTERS:
+            self._settings.set_window_state(
+                "splitter." + name, bytes(self._splitters[name].saveState())
+            )
 
     def _apply_window_icon(self) -> None:
-        """Setzt das Programmsymbol fuer Fenster und Taskleiste.
-
-        Auf der ganzen ANWENDUNG, nicht nur auf diesem Fenster: sonst traegt
-        jeder Dialog weiter das Standardsymbol von Qt, und in der Taskleiste
-        steht das Programm ohne eigenes Zeichen.
-
-        Ein fehlendes Symbol ist kein Grund, den Start abzubrechen - der
-        Startbericht meldet fehlende Ressourcen ohnehin.
-        """
+        """Setzt das Programmsymbol fuer Fenster und Taskleiste - auf der ganzen Anwendung."""
         from PyQt6.QtGui import QIcon
 
         from app.gui.resources import APP_ICON, asset_path
@@ -1002,50 +1025,27 @@ class MainWindow(QMainWindow):
         if instance is not None:
             instance.setWindowIcon(symbol)
 
-    def _apply_size_increment(self) -> None:
-        """Laesst den Fenstermanager selbst in Kachelschritten einrasten.
+    def _schedule_snap(self) -> None:
+        """Alle Teiler neben einem Kachelraster nach einer Groessenaenderung einrasten lassen.
 
-        Das ist der Weg ohne Flackern: Windows kennt Groessenschritte und
-        bewegt den Fensterrand beim Ziehen gleich in ganzen Stufen - es wird
-        also nichts nachtraeglich zurueckgesetzt. Wirksam nur beim Ziehen mit
-        der Maus, nicht bei resize() aus dem Programm; deshalb bleibt die
-        verzoegerte Korrektur unten als zweites Netz bestehen.
+        Der Einraster reagiert sonst nur, wenn der Teiler selbst gezogen wird;
+        nach dem Start oder einer neuen Fenstergroesse bliebe rechts vom Raster
+        ein Streifen, in den fast eine Spalte passt.
         """
-        if not self._settings.get_bool("ui.snap_window_to_tiles"):
-            self.setSizeIncrement(QSize(1, 1))
-            return
-        view = self._explorer.view
-        step = view.grid_step_width()
-        if step <= 0:
-            return
-        chrome = self.width() - view.viewport().width()
-        self.setBaseSize(QSize(chrome + view.edge_width(), 0))
-        self.setSizeIncrement(QSize(step, 1))
+        self._snapper.schedule()
+        for widget in self._result_views():
+            snapper = getattr(widget, "_snapper", None)
+            if snapper is not None:
+                snapper.schedule()
 
-    def _snap_width(self) -> None:
-        """Macht die Fensterbreite zu einem Vielfachen der Kachelbreite.
+    def resizeEvent(self, event) -> None:  # noqa: N802 (Qt)
+        super().resizeEvent(event)
+        if hasattr(self, "_snapper"):
+            self._schedule_snap()
 
-        Ohne das bleibt rechts ein Streifen stehen, in den fast noch eine
-        Kachel passt, und der Rollbalken steht halb ueber der letzten Spalte.
-        Gemessen wird am Sichtfenster des Kachelrasters, der Rollbalken zaehlt
-        also nicht mit.
-
-        Verkleinert wird, nie vergroessert: eine Anwendung, die von selbst
-        breiter wird, waere uebergriffig - und auf einem vollen Bildschirm ginge
-        es ohnehin nicht.
-        """
-        self._apply_size_increment()
-        if self._snapping or self.isMaximized() or self.isFullScreen():
-            return
-        surplus = self._explorer.view.surplus_width()
-        if surplus <= 0:
-            return
-
-        self._snapping = True
-        try:
-            self.resize(max(self.minimumWidth(), self.width() - surplus), self.height())
-        finally:
-            self._snapping = False
+    def showEvent(self, event) -> None:  # noqa: N802 (Qt)
+        super().showEvent(event)
+        self._schedule_snap()
 
     def closeEvent(self, event: QCloseEvent) -> None:  # noqa: N802 (Qt)
         self._save_geometry()

@@ -1,15 +1,84 @@
-"""Tests des Konfigurationssystems: Bootstrap, Validierung, Migration, Ereignisse."""
+"""Tests des Konfigurationssystems: Speicher (Registry, Datei), Bootstrap,
+Validierung, Migration, Ereignisse und die Uebernahme der alten Konfiguration."""
 
 from __future__ import annotations
 
 import json
+import sys
+import uuid
 
 import pytest
 
 from app.config.bootstrap import BootstrapConfig, load_bootstrap, save_bootstrap
-from app.config.schema import CONFIG_VERSION, SETTINGS, ValidationError, all_defs
+from app.config.schema import CONFIG_VERSION, NOT_IN_DIALOG, SETTINGS, ValidationError, all_defs
 from app.config.settings_service import SettingsService, UnknownSettingError
-from app.repositories.settings_repo import SettingsRepository
+from app.config.settings_store import StoreSettingsRepository
+from app.config.store import (
+    SECTION_BOOTSTRAP,
+    SECTION_SETTINGS,
+    SECTION_WINDOW,
+    JsonFileStore,
+    MemoryStore,
+)
+
+
+@pytest.fixture
+def registry():
+    """Ein eigener Registry-Schluessel je Test, danach wieder weg."""
+    if sys.platform != "win32":
+        pytest.skip("Registry gibt es nur unter Windows")
+    from app.config.store import RegistryStore
+
+    store = RegistryStore("Software\\PicPromptEditorTest\\" + uuid.uuid4().hex)
+    yield store
+    store.delete_all()
+
+
+class TestSpeicher:
+    @pytest.mark.parametrize("kind", ["memory", "file", "registry"])
+    def test_werte_kommen_unveraendert_zurueck(self, kind, tmp_path, request) -> None:
+        if kind == "memory":
+            store = MemoryStore()
+        elif kind == "file":
+            store = JsonFileStore(tmp_path / "config.json")
+        else:
+            store = request.getfixturevalue("registry")
+
+        store.write("Settings", "ui.theme", "dark")
+        store.write_many("Settings", {"jobs.io_threads": "4", "liste": '["a", "b"]'})
+        store.write("Window", "geometry", b"\x01\x02\xff")
+        store.write("Meta", "zahl", 7)
+
+        if kind == "file":
+            store = JsonFileStore(tmp_path / "config.json")   # frisch von der Platte
+        assert store.read("Settings") == {
+            "ui.theme": "dark", "jobs.io_threads": "4", "liste": '["a", "b"]'
+        }
+        assert store.read("Window") == {"geometry": b"\x01\x02\xff"}
+        assert store.read("Meta") == {"zahl": 7}
+
+        store.delete("Settings", "liste")
+        assert "liste" not in store.read("Settings")
+        store.delete_section("Window")
+        assert store.read("Window") == {}
+        assert store.read("GibtEsNicht") == {}
+
+    def test_registry_schluessel_steht_unter_hkcu(self, registry) -> None:
+        assert registry.describe().startswith("HKEY_CURRENT_USER\\Software\\PicPromptEditorTest")
+        registry.write("Settings", "a", "1")
+        assert "Settings" in registry.sections()
+
+    def test_unlesbare_datei_wird_beiseitegelegt(self, tmp_path) -> None:
+        target = tmp_path / "config.json"
+        target.write_text("{ kein JSON", encoding="utf-8")
+        store = JsonFileStore(target)
+        assert store.read("Settings") == {}
+        assert any("unlesbar" in note for note in store.notes)
+        assert list(tmp_path.glob("config.corrupt-*.json"))
+
+    def test_falscher_typ_wird_abgelehnt(self) -> None:
+        with pytest.raises(TypeError):
+            MemoryStore().write("Settings", "x", 1.5)  # type: ignore[arg-type]
 
 
 class TestBootstrap:
@@ -29,6 +98,14 @@ class TestBootstrap:
         assert config.log_level == "DEBUG"
         assert config.first_run is False
 
+    def test_altes_flaches_format_wird_gelesen(self, tmp_path) -> None:
+        """Eine bootstrap.json aus einer frueheren Fassung hatte keine Abschnitte."""
+        target = tmp_path / "bootstrap.json"
+        target.write_text(json.dumps({"db_path": "E:/alt.db", "log_level": "WARNING"}),
+                          encoding="utf-8")
+        config, _ = load_bootstrap(target)
+        assert (config.db_path, config.log_level) == ("E:/alt.db", "WARNING")
+
     def test_invalid_log_level_falls_back(self, tmp_path) -> None:
         target = tmp_path / "bootstrap.json"
         target.write_text(json.dumps({"log_level": "SCHWATZHAFT"}), encoding="utf-8")
@@ -37,7 +114,7 @@ class TestBootstrap:
         assert any("log_level" in n for n in notes)
 
     def test_corrupt_file_is_quarantined_not_fatal(self, tmp_path) -> None:
-        """Ohne lesbare Bootstrap-Datei koennte die Anwendung nicht einmal starten,
+        """Ohne lesbare Konfiguration koennte die Anwendung nicht einmal starten,
         um den Fehler anzuzeigen. Sie wird deshalb beiseitegelegt."""
         target = tmp_path / "bootstrap.json"
         target.write_text("{ das ist kein JSON", encoding="utf-8")
@@ -54,6 +131,30 @@ class TestBootstrap:
         assert config.log_level == "INFO"
         assert any("zukunft" in n for n in notes)
 
+    def test_bootstrap_liegt_in_der_registry(self, registry, tmp_path, monkeypatch) -> None:
+        monkeypatch.setattr("app.config.bootstrap.app_data_dir", lambda: tmp_path)
+        config, _ = load_bootstrap(registry)
+        assert config.first_run
+        stored = registry.read(SECTION_BOOTSTRAP)
+        assert stored["db_path"] == config.db_path
+        assert stored["log_level"] == "INFO"
+
+    def test_alte_bootstrap_json_wird_einmal_uebernommen(
+        self, registry, tmp_path, monkeypatch
+    ) -> None:
+        monkeypatch.setattr("app.config.bootstrap.app_data_dir", lambda: tmp_path)
+        legacy = tmp_path / "bootstrap.json"
+        legacy.write_text(json.dumps({"db_path": "Q:/lib.db", "log_level": "DEBUG"}),
+                          encoding="utf-8")
+
+        config, notes = load_bootstrap(registry)
+
+        assert (config.db_path, config.log_level) == ("Q:/lib.db", "DEBUG")
+        assert registry.read(SECTION_BOOTSTRAP)["db_path"] == "Q:/lib.db"
+        assert not legacy.exists()
+        assert (tmp_path / "bootstrap.json.migrated").exists()
+        assert any("Registry" in n for n in notes)
+
 
 class TestSchema:
     def test_every_default_passes_its_own_validator(self) -> None:
@@ -62,7 +163,7 @@ class TestSchema:
         for definition in all_defs():
             assert definition.coerce(definition.serialize(definition.default)) is not None, definition.key
 
-    def test_bool_coercion_accepts_db_representation(self) -> None:
+    def test_bool_coercion_accepts_stored_representation(self) -> None:
         definition = SETTINGS["ui.show_folder_counts"]
         assert definition.coerce("1") is True
         assert definition.coerce("0") is False
@@ -80,73 +181,87 @@ class TestSchema:
         with pytest.raises(ValidationError):
             SETTINGS["ui.theme"].coerce("neon")
 
+    def test_farbwert(self) -> None:
+        assert SETTINGS["ui.splash_text_color"].coerce("#dec84a") == "#dec84a"
+        assert SETTINGS["ui.splash_outline_color"].coerce("white") == "white"
+        with pytest.raises(ValidationError):
+            SETTINGS["ui.splash_text_color"].coerce("#12")
+
     def test_thumbnail_sizes_are_sorted_and_deduplicated(self) -> None:
         assert SETTINGS["thumbnails.sizes"].coerce("[512, 128, 128, 256]") == [128, 256, 512]
 
+    def test_gestrichene_einstellungen_sind_weg(self) -> None:
+        for key in ("ui.color_background", "ui.color_accent_dim", "system.log_level"):
+            assert key not in SETTINGS
+
+    def test_ausgeblendete_gibt_es_alle(self) -> None:
+        assert NOT_IN_DIALOG <= set(SETTINGS)
+
+
+def _service(store, reporter) -> SettingsService:
+    service = SettingsService(StoreSettingsRepository(store), reporter)
+    service.load()
+    return service
+
 
 class TestSettingsService:
-    def _service(self, database, writer, reporter) -> SettingsService:
-        service = SettingsService(SettingsRepository(database, writer), reporter)
-        service.load()
-        return service
-
-    def test_load_seeds_all_defaults(self, database, writer, reporter) -> None:
-        service = self._service(database, writer, reporter)
-        writer.flush()
-        stored = database.scalar("SELECT COUNT(*) FROM settings")
-        assert stored == len(SETTINGS)
+    def test_load_seeds_all_defaults(self, reporter) -> None:
+        store = MemoryStore()
+        service = _service(store, reporter)
+        assert set(store.read(SECTION_SETTINGS)) == set(SETTINGS)
         assert service.get("thumbnails.default_size") == 256
         assert service.get("ui.editor_read_only") is True
 
-    def test_missing_setting_is_added_on_next_start(self, database, writer, reporter) -> None:
+    def test_missing_setting_is_added_on_next_start(self, reporter) -> None:
         """Neue Programmversionen duerfen Einstellungen hinzufuegen, ohne eine
         bestehende Installation zu beschaedigen (Spezifikation 11)."""
-        self._service(database, writer, reporter)
-        writer.flush()
-        writer.execute("DELETE FROM settings WHERE key = 'ui.theme'").result(timeout=10)
-        service = self._service(database, writer, reporter)
-        writer.flush()
+        store = MemoryStore()
+        _service(store, reporter)
+        store.delete(SECTION_SETTINGS, "ui.theme")
+        service = _service(store, reporter)
         assert service.get("ui.theme") == "system"
-        assert database.scalar("SELECT COUNT(*) FROM settings WHERE key='ui.theme'") == 1
+        assert store.read(SECTION_SETTINGS)["ui.theme"] == "system"
 
-    def test_invalid_stored_value_is_repaired_and_logged(
-        self, database, writer, reporter, collected
-    ) -> None:
-        self._service(database, writer, reporter)
-        writer.flush()
-        writer.execute(
-            "UPDATE settings SET value = 'siebzehn' WHERE key = 'thumbnails.default_size'"
-        ).result(timeout=10)
+    def test_invalid_stored_value_is_repaired_and_logged(self, reporter, collected) -> None:
+        store = MemoryStore()
+        _service(store, reporter)
+        store.write(SECTION_SETTINGS, "thumbnails.default_size", "siebzehn")
 
-        service = self._service(database, writer, reporter)
+        service = _service(store, reporter)
         assert service.get("thumbnails.default_size") == 256
         assert any("zurueckgesetzt" in e.message for e in collected)
 
-    def test_set_persists_and_survives_reload(self, database, writer, reporter) -> None:
-        service = self._service(database, writer, reporter)
+    def test_set_persists_and_survives_reload(self, reporter, tmp_path) -> None:
+        service = _service(JsonFileStore(tmp_path / "c.json"), reporter)
         service.set("thumbnails.default_size", 512)
-        writer.flush()
-        again = self._service(database, writer, reporter)
+        again = _service(JsonFileStore(tmp_path / "c.json"), reporter)
         assert again.get("thumbnails.default_size") == 512
 
-    def test_set_rejects_invalid_value(self, database, writer, reporter, collected) -> None:
-        service = self._service(database, writer, reporter)
+    def test_set_schreibt_sofort_in_die_registry(self, registry, reporter) -> None:
+        service = _service(registry, reporter)
+        service.set("ui.editor_font_size", 14)
+        service.set("library.roots", ["Z:/Instagram"])
+        werte = registry.read(SECTION_SETTINGS)
+        assert werte["ui.editor_font_size"] == "14"
+        assert json.loads(werte["library.roots"]) == ["Z:/Instagram"]
+        assert _service(registry, reporter).get("library.roots") == ["Z:/Instagram"]
+
+    def test_set_rejects_invalid_value(self, reporter, collected) -> None:
+        service = _service(MemoryStore(), reporter)
         with pytest.raises(ValidationError):
             service.set("analysis.cluster_threshold", 3.0)
-        from app.config.schema import SETTINGS
-
         assert service.get("analysis.cluster_threshold") == SETTINGS[
             "analysis.cluster_threshold"
         ].default
         assert any("abgelehnt" in e.message for e in collected)
 
-    def test_unknown_key_raises(self, database, writer, reporter) -> None:
-        service = self._service(database, writer, reporter)
+    def test_unknown_key_raises(self, reporter) -> None:
+        service = _service(MemoryStore(), reporter)
         with pytest.raises(UnknownSettingError):
             service.get("gibt.es.nicht")
 
-    def test_change_notification_fires_once(self, database, writer, reporter) -> None:
-        service = self._service(database, writer, reporter)
+    def test_change_notification_fires_once(self, reporter) -> None:
+        service = _service(MemoryStore(), reporter)
         seen: list[tuple[str, object]] = []
         service.subscribe("jobs.io_threads", lambda k, v: seen.append((k, v)))
 
@@ -155,18 +270,16 @@ class TestSettingsService:
 
         assert seen == [("jobs.io_threads", 8)]
 
-    def test_global_listener_sees_every_change(self, database, writer, reporter) -> None:
-        service = self._service(database, writer, reporter)
+    def test_global_listener_sees_every_change(self, reporter) -> None:
+        service = _service(MemoryStore(), reporter)
         seen: list[str] = []
         service.subscribe(None, lambda k, v: seen.append(k))
         service.set("ui.theme", "dark")
         service.set("ui.editor_font_size", 12)
         assert seen == ["ui.theme", "ui.editor_font_size"]
 
-    def test_broken_listener_does_not_break_set(
-        self, database, writer, reporter, collected
-    ) -> None:
-        service = self._service(database, writer, reporter)
+    def test_broken_listener_does_not_break_set(self, reporter, collected) -> None:
+        service = _service(MemoryStore(), reporter)
 
         def bad(key: str, value: object) -> None:
             raise RuntimeError("Zuhoerer defekt")
@@ -177,166 +290,178 @@ class TestSettingsService:
         assert service.get("ui.theme") == "dark"
         assert any(e.source == "config.listener" for e in collected)
 
-    def test_config_version_is_recorded(self, database, writer, reporter) -> None:
-        service = self._service(database, writer, reporter)
+    def test_config_version_is_recorded(self, reporter) -> None:
+        service = _service(MemoryStore(), reporter)
         assert service.get("system.config_version") == CONFIG_VERSION
 
 
-class TestEinstellungenUeberlebenEinenBeschaeftigtenSchreiber:
-    """Gemeldet: der Einstellungsdialog stuerzte beim Klick auf OK mit
-    `TimeoutError` ab, und die Hintergrundfarbe war nach dem naechsten Start
-    wieder weg.
+class TestFensterzustandUndBootstrap:
+    def test_fensterzustand_kommt_als_bytes_zurueck(self, reporter, tmp_path) -> None:
+        service = _service(JsonFileStore(tmp_path / "c.json"), reporter)
+        assert service.window_state("geometry") is None
+        service.set_window_state("geometry", b"\x00\x01geo")
+        again = _service(JsonFileStore(tmp_path / "c.json"), reporter)
+        assert again.window_state("geometry") == b"\x00\x01geo"
 
-    Beides derselbe Fehler. `SettingsRepository.upsert` wartete mit einer
-    festen Frist von 15 Sekunden auf den EINEN Schreibfaden. Steckt dort ein
-    groesserer Vorgang, ist die Frist abgelaufen, ohne dass irgendetwas
-    haengt - die Aufgabe lief kurz darauf durch. Der Zeitablauf storniert sie
-    naemlich nicht einmal.
+    def test_fensterzustand_in_der_registry_ist_binaer(self, registry, reporter) -> None:
+        service = _service(registry, reporter)
+        service.set_window_state("splitter.library", b"\xff\x00")
+        assert registry.read(SECTION_WINDOW) == {"splitter.library": b"\xff\x00"}
 
-    Die Folge war schlimmer als der Absturz: die Schleife in
-    `SettingsDialog.apply` schrieb Einstellung fuer Einstellung und brach beim
-    ERSTEN Zeitablauf ab. Alles, was in der Aufzaehlung dahinter stand - und
-    die Hintergrundfarbe steht hinter den Akzentfarben -, wurde nie
-    geschrieben.
-    """
+    def test_bootstrap_werte_lesen_und_pruefen(self, reporter) -> None:
+        store = MemoryStore()
+        save_bootstrap(BootstrapConfig(db_path="D:/a.db"), store)
+        service = _service(store, reporter)
+        assert service.bootstrap_values()["db_path"] == "D:/a.db"
+        service.set_bootstrap_value("log_level", "debug")
+        assert store.read(SECTION_BOOTSTRAP)["log_level"] == "DEBUG"
+        with pytest.raises(ValidationError):
+            service.set_bootstrap_value("log_level", "laut")
+        with pytest.raises(ValidationError):
+            service.set_bootstrap_value("db_path", "  ")
+        with pytest.raises(ValidationError):
+            service.set_bootstrap_value("version", "9")
 
-    def _service(self, database, writer, reporter) -> SettingsService:
-        service = SettingsService(SettingsRepository(database, writer), reporter)
-        service.load()
-        writer.flush()
-        return service
+    def test_speicherort_wird_genannt(self, reporter, tmp_path) -> None:
+        service = _service(JsonFileStore(tmp_path / "c.json"), reporter)
+        assert service.storage_description().endswith("c.json")
 
-    def test_set_wartet_nicht_auf_den_schreiber(self, database, writer, reporter) -> None:
-        """Ein beschaeftigter Schreibfaden darf `set` weder aufhalten noch werfen."""
+
+class TestUebernahmeAusDerDatenbank:
+    """Eine Installation von vor der Registry-Fassung: die Einstellungen stehen
+    in der Tabelle settings. Sie werden einmal uebernommen."""
+
+    def test_werte_werden_uebernommen_und_ungueltige_uebergangen(self, reporter) -> None:
+        store = MemoryStore()
+        service = _service(store, reporter)
+        imported = service.import_legacy({
+            "ui.theme": "dark",
+            "library.roots": '["Z:/Instagram"]',
+            "thumbnails.default_size": "keine zahl",
+            "ui.language": "de",                     # gibt es nicht mehr
+            "system.config_version": "1",            # bleibt die des Speichers
+        })
+        assert sorted(imported) == ["library.roots", "ui.theme"]
+        assert service.get("ui.theme") == "dark"
+        assert service.get("library.roots") == ["Z:/Instagram"]
+        assert service.get("system.config_version") == CONFIG_VERSION
+        assert store.read(SECTION_SETTINGS)["ui.theme"] == "dark"
+
+    def test_nur_einmal(self, reporter) -> None:
+        store = MemoryStore()
+        service = _service(store, reporter)
+        service.import_legacy({"ui.theme": "dark"})
+        service.set("ui.theme", "light")
+        assert service.import_legacy({"ui.theme": "dark"}) == []
+        assert service.get("ui.theme") == "light"
+
+    def test_start_uebernimmt_die_tabelle_und_entfernt_sie(self, tmp_path) -> None:
+        """Der ganze Weg: alte Datenbank mit Tabelle settings, erster Start der neuen Fassung."""
+        from app.application import Application
+        from app.core.errors import ErrorReporter
+        from app.database.connection import Database
+        from app.database.migrations import MIGRATIONS
+
+        db_path = tmp_path / "library.db"
+        old = Database(db_path, ErrorReporter())
+        conn = old.open_writer_connection()
+        for migration in MIGRATIONS:
+            if migration.version > 2:
+                break
+            conn.execute("BEGIN")
+            migration.up(conn)
+            conn.execute("PRAGMA user_version=" + str(migration.version))
+            conn.execute("COMMIT")
+        conn.execute("INSERT INTO settings(key, value, value_type) VALUES"
+                     " ('ui.theme', 'dark', 'str'), ('ui.editor_font_size', '15', 'int')")
+        conn.commit()
+        conn.close()
+        old.close()
+
+        config = tmp_path / "config.json"
+        save_bootstrap(
+            BootstrapConfig(
+                db_path=str(db_path),
+                thumbnail_cache_dir=str(tmp_path / "thumbs"),
+                log_dir=str(tmp_path / "logs"),
+                log_level="CRITICAL",
+            ),
+            config,
+        )
+        app = Application(bootstrap_file=config)
+        result = app.startup()
+        try:
+            assert result.ok, result.message
+            assert app.settings.get("ui.theme") == "dark"
+            assert app.settings.get("ui.editor_font_size") == 15
+            assert any("uebernommen" in n for n in result.notes)
+            assert not app.database.scalar(
+                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='settings'"
+            )
+        finally:
+            app.shutdown()
+
+        stored = JsonFileStore(config).read(SECTION_SETTINGS)
+        assert stored["ui.theme"] == "dark"
+
+
+class TestEinstellungenWartenNichtAufDieDatenbank:
+    """Gemeldet war: der Einstellungsdialog stuerzte beim Klick auf OK mit
+    `TimeoutError` ab, weil das Speichern hinter einer langen Analyse im
+    Datenbank-Schreibfaden wartete. Seit die Einstellungen in der Registry
+    liegen, beruehren sie den Schreibfaden ueberhaupt nicht mehr."""
+
+    def test_set_mit_blockiertem_schreiber(self, writer, reporter) -> None:
         import threading
         import time
 
-        service = self._service(database, writer, reporter)
-
+        service = _service(MemoryStore(), reporter)
         blockade = threading.Event()
         writer.submit(lambda conn: blockade.wait(timeout=30.0), label="haenger")
         try:
             began = time.monotonic()
-            service.set("ui.color_background", '{"dark": "#123456"}')
+            service.set("ui.color_accent", '{"dark": "#123456"}')
             service.set("thumbnails.default_size", 512)
             gebraucht = time.monotonic() - began
         finally:
             blockade.set()
+        assert gebraucht < 2.0
+        assert service.get("ui.color_accent") == '{"dark": "#123456"}'
 
-        assert gebraucht < 5.0, (
-            "set() hat auf den Schreibfaden gewartet - im GUI-Faden friert"
-            " genau das das Fenster ein"
-        )
-        assert service.get("ui.color_background") == '{"dark": "#123456"}'
-
-    def test_der_wert_landet_trotzdem_in_der_datenbank(
-        self, database, writer, reporter
-    ) -> None:
-        """Nicht warten heisst nicht vergessen: die Warteschlange ist FIFO."""
-        import threading
-
-        service = self._service(database, writer, reporter)
-
-        blockade = threading.Event()
-        writer.submit(lambda conn: blockade.wait(timeout=30.0), label="haenger")
-        service.set("ui.color_background", '{"dark": "#123456"}')
-        blockade.set()
-        writer.flush()
-
-        gespeichert = database.scalar(
-            "SELECT value FROM settings WHERE key = 'ui.color_background'"
-        )
-        assert gespeichert == '{"dark": "#123456"}'
-
-    def test_eine_spaetere_einstellung_geht_nicht_verloren(
-        self, database, writer, reporter
-    ) -> None:
-        """Der Kern der Meldung: was hinter dem Stolperstein steht, muss ankommen."""
-        import threading
-
-        service = self._service(database, writer, reporter)
-
-        blockade = threading.Event()
-        writer.submit(lambda conn: blockade.wait(timeout=30.0), label="haenger")
-        for key, value in (
-            ("ui.color_accent", '{"dark": "#6fc3df"}'),
-            ("ui.color_accent_dim", '{"dark": "#6fc3df"}'),
-            ("ui.color_background", '{"dark": "#000000"}'),
-        ):
-            service.set(key, value)
-        blockade.set()
-        writer.flush()
-
-        neu = SettingsService(SettingsRepository(database, writer), reporter)
-        neu.load()
-        assert neu.get("ui.color_background") == '{"dark": "#000000"}'
-        assert neu.get("ui.color_accent") == '{"dark": "#6fc3df"}'
-
-    def test_keine_feste_frist_mehr_im_einstellungsspeicher(self) -> None:
-        """Wie fuer den Scanpfad festgehalten: keine Uhr im Schreibweg."""
+    def test_kein_schreibfaden_im_einstellungsspeicher(self) -> None:
         import pathlib
 
         quelle = (
             pathlib.Path(__file__).resolve().parent.parent
-            / "app"
-            / "repositories"
-            / "settings_repo.py"
+            / "app" / "config" / "settings_store.py"
         ).read_text(encoding="utf-8")
-        assert ".result(timeout=" not in quelle, (
-            "settings_repo wartet wieder mit fester Frist - genau daran ist der"
-            " Einstellungsdialog im Betrieb abgestuerzt"
-        )
+        assert "writer" not in quelle.lower().replace("schreibfaden", "")
+        assert ".result(timeout=" not in quelle
 
 
 class TestVerwaisteEinstellungenVerschwinden:
-    """Gestrichene Einstellungen blieben ewig in der Tabelle stehen.
+    """Gestrichene Einstellungen bleiben nicht ewig stehen - ausser beim Herabstufen."""
 
-    Nachgesehen in einer gewachsenen Installation: `ui.language` (i18n
-    gestrichen), `compare.allow_write_back` (die Uebernahme schreibt nie mehr
-    in die Vorlage) und `ui.tab_close_margin` standen noch da. Schaden
-    richteten sie keinen an, aber jede Auskunft ueber den Konfigurationsstand
-    war damit unzuverlaessig - und `SettingsRepository.delete_unknown` gab es
-    die ganze Zeit, gerufen hat es nur niemand.
-    """
+    def _mit_leiche(self, store, reporter, version: int) -> None:
+        _service(store, reporter)
+        store.write(SECTION_SETTINGS, "ui.language", "de")
+        store.write(SECTION_SETTINGS, "system.config_version", str(version))
 
-    def _mit_leiche(self, database, writer, reporter, version: int):
-        repo = SettingsRepository(database, writer)
-        service = SettingsService(repo, reporter)
-        service.load()
-        writer.flush()
-        repo.upsert("ui.language", "de", "str")
-        repo.upsert("system.config_version", str(version), "int")
-        writer.flush()
-        return repo
-
-    def test_die_leiche_wird_entfernt(self, database, writer, reporter) -> None:
-        self._mit_leiche(database, writer, reporter, CONFIG_VERSION)
-
-        SettingsService(SettingsRepository(database, writer), reporter).load()
-        writer.flush()
-
-        keys = {r["key"] for r in database.query("SELECT key FROM settings")}
+    def test_die_leiche_wird_entfernt(self, reporter) -> None:
+        store = MemoryStore()
+        self._mit_leiche(store, reporter, CONFIG_VERSION)
+        _service(store, reporter)
+        keys = set(store.read(SECTION_SETTINGS))
         assert "ui.language" not in keys
         assert keys == set(SETTINGS), "es darf weder etwas fehlen noch uebrig sein"
 
-    def test_beim_herabstufen_bleibt_alles_stehen(
-        self, database, writer, reporter
-    ) -> None:
+    def test_beim_herabstufen_bleibt_alles_stehen(self, reporter) -> None:
         """Unbekannt heisst hier "aus einer neueren Fassung", nicht "Leiche"."""
-        self._mit_leiche(database, writer, reporter, CONFIG_VERSION + 5)
+        store = MemoryStore()
+        self._mit_leiche(store, reporter, CONFIG_VERSION + 5)
+        _service(store, reporter)
+        assert "ui.language" in store.read(SECTION_SETTINGS)
 
-        SettingsService(SettingsRepository(database, writer), reporter).load()
-        writer.flush()
-
-        keys = {r["key"] for r in database.query("SELECT key FROM settings")}
-        assert "ui.language" in keys, (
-            "Beim Zurueckwechseln auf eine aeltere Programmfassung wurde die"
-            " Konfiguration der neueren zerstoert"
-        )
-
-    def test_ohne_leiche_wird_nichts_geschrieben(
-        self, database, writer, reporter, collected
-    ) -> None:
-        SettingsService(SettingsRepository(database, writer), reporter).load()
-        writer.flush()
+    def test_ohne_leiche_wird_nichts_gemeldet(self, reporter, collected) -> None:
+        _service(MemoryStore(), reporter)
         assert not any(e.message_key == "config:pruned" for e in collected)

@@ -21,6 +21,7 @@ from PyQt6.QtWidgets import (
 )
 
 from app.dto.models import ImageItem
+from app.gui.common.controls import halo_scrollbars
 
 MIN_SCALE = 0.05
 MAX_SCALE = 20.0
@@ -45,6 +46,7 @@ class ImageView(QGraphicsView):
         #: angerichtet (siehe doc/STATUS.md).
         self._selection = None
 
+        halo_scrollbars(self, horizontal=True)
         self.setRenderHints(
             QPainter.RenderHint.Antialiasing | QPainter.RenderHint.SmoothPixmapTransform
         )

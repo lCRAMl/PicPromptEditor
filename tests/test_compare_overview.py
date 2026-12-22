@@ -22,7 +22,7 @@ from app.analysis.diff import DiffKind, DiffSpan
 from app.analysis.textdiff import DiffStatus, SegmentStatus, compare_texts
 from app.gui.common.offsets import dropped_positions, translate
 from app.gui.compare.overview_bar import OverviewBar
-from app.gui.theme import _DARK, _LIGHT
+from app.gui.colors import DARK, LIGHT
 
 CRLF = chr(13) + chr(10)
 LF = chr(10)
@@ -96,7 +96,7 @@ class TestKeineUmrechnungMehr:
 class TestUebersichtsleiste:
     @pytest.fixture
     def leiste(self, qapp):
-        return OverviewBar(_LIGHT)
+        return OverviewBar(LIGHT)
 
     @pytest.fixture
     def ergebnis(self):
@@ -128,13 +128,13 @@ class TestUebersichtsleiste:
         normal = leiste._color_for(block)
         leiste.set_current_block(block.index)
         assert leiste._color_for(block) != normal
-        assert leiste._color_for(block) == _LIGHT.diff_current
+        assert leiste._color_for(block) == LIGHT.diff_current
 
     def test_farben_folgen_dem_schema(self, leiste, ergebnis) -> None:
         leiste.set_result(ergebnis)
         block = ergebnis.differences[0]
         hell = leiste._color_for(block)
-        leiste.set_palette_colors(_DARK)
+        leiste.set_palette_colors(DARK)
         assert leiste._color_for(block) != hell
 
     def test_klick_meldet_die_zeile(self, qapp, leiste, ergebnis) -> None:

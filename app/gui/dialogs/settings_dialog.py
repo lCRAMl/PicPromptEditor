@@ -1,45 +1,47 @@
-"""Einstellungsdialog - vollstaendig aus dem Schema erzeugt.
+"""Konfigurationsdialog - aus dem Schema erzeugt, im Stil von QtControlsPyRS.
 
 `app/config/schema.py` ist laut Spezifikation 11 die eine Stelle, an der ein
 Parameter definiert wird. Dieser Dialog schreibt deshalb keinen Schluessel,
 keine Grenze und keine Beschreibung ein zweites Mal auf: er liest die
 Definitionen und baut daraus die Eingabefelder. Eine neue Einstellung im Schema
-erscheint hier von selbst, ohne dass diese Datei angefasst werden muss.
+erscheint hier von selbst. Nicht gezeigt wird, was nichts bewirkt
+(`NOT_IN_DIALOG`).
+
+Gespeichert wird in der Windows-Registry, HKEY_CURRENT_USER\\Software\\
+PicPromptEditor (siehe app/config/store.py); die Seite "Pfade und Protokoll"
+zeigt die genaue Stelle. Dort stehen auch die Bootstrap-Werte - Datenbank,
+Vorschaucache, Logordner, Logstufe -, die erst nach einem Neustart wirken.
 
 Drei Dinge, die sonst still schiefgehen:
 
 * **Analyseparameter muessen eine Neuanalyse ausloesen.** Die Analyse laeuft
   nur, wenn sie angestossen wird; ein geaenderter Schwellwert allein bewirkt
-  nichts. Ohne diesen Anstoss stellt man einen Wert ein, sieht keine Wirkung
-  und haelt die Einstellung fuer kaputt. (Bei der Kalibrierung genau so
-  passiert.)
-* **requires_restart muss sichtbar sein.** Drei Einstellungen koennen laufende
-  Komponenten nicht uebernehmen. Wer das nicht erfaehrt, sucht den Fehler.
+  nichts. Der Dialog bietet den Lauf deshalb an.
+* **requires_restart muss sichtbar sein.** Wer nicht erfaehrt, dass eine
+  Einstellung erst nach dem Neustart wirkt, sucht den Fehler.
 * **Ein ungueltiger Wert darf nicht die uebrigen mitreissen.** Jede Einstellung
   wird einzeln geschrieben; was durchfaellt, wird benannt, der Rest bleibt.
 """
 
 from __future__ import annotations
 
+import json
 from typing import Any
 
 from PyQt6.QtCore import Qt
-from PyQt6.QtGui import QColor
+from PyQt6.QtGui import QColor, QPalette
 from PyQt6.QtWidgets import (
     QCheckBox,
     QColorDialog,
     QComboBox,
-    QDialog,
-    QDialogButtonBox,
     QDoubleSpinBox,
     QFileDialog,
     QFormLayout,
+    QFrame,
     QHBoxLayout,
     QLabel,
     QLineEdit,
     QListWidget,
-    QMessageBox,
-    QPushButton,
     QScrollArea,
     QSizePolicy,
     QSpinBox,
@@ -48,12 +50,31 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
-from app.config.schema import SettingDef, ValidationError, all_defs
-from app.gui.theme import OVERRIDABLE, scheme_name
+from app.config.schema import (
+    CHOICE_LABELS,
+    NOT_IN_DIALOG,
+    SettingDef,
+    ValidationError,
+    all_defs,
+    color_value,
+)
+from app.gui.colors import OVERRIDABLE, scheme_name
+from app.gui.common import controls
+from app.gui.common.controls import (
+    Button,
+    CheckBox,
+    Dialog,
+    DoubleSpinBox,
+    Dropdown,
+    FolderList,
+    LineEdit,
+    SpinBox,
+    halo_scrollbars,
+)
 
-#: Deutsche Namen der Gruppen. Die Reihenfolge ist die der Reiter und folgt dem
-#: Weg der Daten durch das Programm: erst woher sie kommen, dann was damit
-#: geschieht, zuletzt Anzeige und Betrieb.
+#: Deutsche Namen der Gruppen. Die Reihenfolge folgt dem Weg der Daten durch
+#: das Programm: erst woher sie kommen, dann was damit geschieht, zuletzt
+#: Anzeige und Betrieb.
 GROUPS: tuple[tuple[str, str], ...] = (
     ("library", "Bibliothek"),
     ("index", "Abgleich"),
@@ -62,11 +83,23 @@ GROUPS: tuple[tuple[str, str], ...] = (
     ("compare", "Vergleich"),
     ("search", "Suche"),
     ("ui", "Anzeige"),
+    ("splash", "Splash"),
     # Die Vorschaubilder liegen im Schema in der Gruppe "cache" - sie sind
     # Zwischenspeicher, kein eigener Bereich.
     ("cache", "Vorschau und Zwischenspeicher"),
     ("jobs", "Hintergrundarbeit"),
     ("system", "System"),
+)
+
+#: Die Seite fuer die Bootstrap-Werte (kein Schema, sondern Registry-Abschnitt).
+BOOTSTRAP_PAGE = "Pfade und Protokoll"
+
+#: Bootstrap-Werte: Name -> (Beschriftung, Ordnerwahl?)
+BOOTSTRAP_FIELDS: tuple[tuple[str, str, str], ...] = (
+    ("db_path", "Datenbankdatei (library.db)", "file"),
+    ("thumbnail_cache_dir", "Ordner fuer den Vorschaucache", "dir"),
+    ("log_dir", "Ordner fuer die Logdateien", "dir"),
+    ("log_level", "Logstufe", "level"),
 )
 
 #: Aenderungen an diesen Gruppen machen die vorhandene Analyse ungueltig.
@@ -75,23 +108,30 @@ REANALYSE_GROUPS = frozenset({"analysis", "parsing"})
 RESTART_MARK = " *"
 
 #: Breite der Beschriftungsspalte. Fest, damit die Eingabefelder auf JEDER
-#: Seite an derselben Stelle beginnen - sonst springt die Spalte beim Wechsel
-#: der Kategorie, und der Dialog wirkt unaufgeraeumt.
-LABEL_WIDTH = 320
-#: Breite der Zahlen- und Auswahlfelder. Ohne feste Breite waren sie zwischen
-#: 14 und 108 Pixel breit, je nach Wertebereich - nichts stand untereinander.
-FIELD_WIDTH = 150
+#: Seite an derselben Stelle beginnen.
+LABEL_WIDTH = 300
+#: Breite der Zahlen- und Auswahlfelder.
+FIELD_WIDTH = 170
 #: Breite der Kategorienliste links.
-NAV_WIDTH = 210
+NAV_WIDTH = 220
+
+
+def _scroll(page: QWidget) -> QScrollArea:
+    area = QScrollArea()
+    area.setWidgetResizable(True)
+    area.setFrameShape(QFrame.Shape.NoFrame)
+    halo_scrollbars(area, horizontal=True)
+    # Waagerecht nur, wenn der Bildschirm zu schmal fuer Beschriftung und Feld ist.
+    area.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
+    area.setWidget(page)
+    return area
 
 
 class ListEditor(QWidget):
     """Editor fuer Listeneinstellungen.
 
-    Vier Einstellungen sind Listen, und sie sind verschieden genug, dass ein
-    Textfeld mit Kommas nicht reicht: Wurzelverzeichnisse werden ausgewaehlt,
-    Dateiendungen getippt. Deshalb eine Liste mit Knoepfen und, wo es passt,
-    einem Ordnerdialog.
+    Wurzelverzeichnisse werden ausgewaehlt, Dateiendungen getippt - deshalb
+    eine Liste mit Knoepfen und, wo es passt, einem Ordnerdialog.
     """
 
     def __init__(self, definition: SettingDef, parent: QWidget | None = None) -> None:
@@ -102,25 +142,28 @@ class ListEditor(QWidget):
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(4)
         self._list = QListWidget()
-        self._list.setMaximumHeight(96)
+        self._list.setMaximumHeight(110)
+        halo_scrollbars(self._list)
         layout.addWidget(self._list)
 
-        buttons = QHBoxLayout()
-        add = QPushButton("Ordner waehlen..." if self._folders else "Hinzufuegen")
-        remove = QPushButton("Entfernen")
-        add.clicked.connect(self._add)
-        remove.clicked.connect(self._remove)
-        buttons.addWidget(add)
-        buttons.addWidget(remove)
-        buttons.addStretch(1)
-        layout.addLayout(buttons)
-
-        self._entry = QLineEdit()
+        row = QHBoxLayout()
+        row.setSpacing(6)
+        self._entry = LineEdit()
         self._entry.setPlaceholderText("Neuer Eintrag, dann Eingabetaste")
         self._entry.returnPressed.connect(self._add_from_entry)
+        add = Button("Ordner waehlen..." if self._folders else "Hinzufuegen")
+        remove = Button("Entfernen")
+        add.clicked.connect(self._add)
+        remove.clicked.connect(self._remove)
         if not self._folders:
-            layout.addWidget(self._entry)
+            row.addWidget(self._entry, 1)
+        row.addWidget(add)
+        row.addWidget(remove)
+        if self._folders:
+            row.addStretch(1)
+        layout.addLayout(row)
 
     def set_value(self, values: list[Any]) -> None:
         self._list.clear()
@@ -128,12 +171,8 @@ class ListEditor(QWidget):
             self._list.addItem(str(value))
 
     def value(self) -> list[Any]:
-        texts = [
-            self._list.item(row).text() for row in range(self._list.count())
-        ]
+        texts = [self._list.item(row).text() for row in range(self._list.count())]
         if self._numeric:
-            # Die Pruefung bleibt beim Validator; hier wird nur so weit
-            # gewandelt, dass er ueberhaupt Zahlen zu sehen bekommt.
             numbers = []
             for text in texts:
                 try:
@@ -162,22 +201,30 @@ class ListEditor(QWidget):
             self._list.takeItem(self._list.row(item))
 
 
+class _Swatch(QFrame):
+    """Ein Farbfeld. Ueber die Palette gefaerbt, nicht ueber ein Stylesheet."""
+
+    def __init__(self, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.setFixedSize(46, 24)
+        self.setFrameShape(QFrame.Shape.Box)
+        self.setAutoFillBackground(True)
+
+    def set_color(self, color: QColor) -> None:
+        palette = self.palette()
+        palette.setColor(QPalette.ColorRole.Window, QColor(color))
+        self.setPalette(palette)
+        self.setToolTip(QColor(color).name())
+
+
 class ColorEditor(QWidget):
     """Ein Regler fuer eine Farbe - und zwar die des GERADE aktiven Schemas.
 
     Gespeichert wird je Schema (hell und dunkel getrennt), sichtbar ist nur
-    einer. Wer im Dunkelmodus eine Farbe waehlt, aendert den Dunkelmodus; das
-    helle Schema behaelt seine Vorgabe. Ein einziger gemeinsamer Wert waere in
-    einem der beiden Schemata kaum lesbar - ein helles Blau verschwindet auf
-    dunklem Grund.
+    einer. Wer im Dunkelmodus eine Farbe waehlt, aendert den Dunkelmodus.
     """
 
-    def __init__(
-        self,
-        definition: SettingDef,
-        palette,
-        parent: QWidget | None = None,
-    ) -> None:
+    def __init__(self, definition: SettingDef, palette, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self._definition = definition
         self._palette = palette
@@ -186,33 +233,25 @@ class ColorEditor(QWidget):
         layout = QHBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(6)
-
-        self._button = QPushButton()
-        self._button.setFixedSize(FIELD_WIDTH - 90, 24)
+        self._swatch = _Swatch()
+        layout.addWidget(self._swatch)
+        self._name = QLabel()
+        self._name.setMinimumWidth(110)
+        layout.addWidget(self._name)
+        self._button = Button("Waehlen...")
         self._button.clicked.connect(self._choose)
         layout.addWidget(self._button)
-
-        self._reset = QPushButton("Standard")
-        self._reset.setFixedWidth(84)
+        self._reset = Button("Standard")
         self._reset.clicked.connect(self._clear)
         layout.addWidget(self._reset)
         layout.addStretch(1)
-
         self._refresh()
-
-    # Zustand ------------------------------------------------------------------
 
     @property
     def _scheme(self) -> str:
         return scheme_name(bool(getattr(self._palette, "dark", False)))
 
     def _default_color(self) -> QColor:
-        """Die Farbe, die ohne Einstellung gilt - als Vorgabe des Reglers.
-
-        Ein Eintrag kann mehrere Palettenfelder setzen (die Hintergrundfarbe
-        faerbt vier auf einmal). Fuer die Anzeige genuegt das erste: sie
-        tragen ohnehin denselben Wert, sonst waeren sie nicht zusammengefasst.
-        """
         felder = OVERRIDABLE.get(self._definition.key, ())
         if not felder:
             return QColor("#808080")
@@ -230,8 +269,6 @@ class ColorEditor(QWidget):
         self._stored = {}
         text = (raw or "").strip()
         if text:
-            import json
-
             try:
                 parsed = json.loads(text)
                 if isinstance(parsed, dict):
@@ -243,16 +280,12 @@ class ColorEditor(QWidget):
         self._refresh()
 
     def value(self) -> str:
-        import json
-
         return json.dumps(self._stored, sort_keys=True) if self._stored else ""
-
-    # Bedienung ----------------------------------------------------------------
 
     def _choose(self) -> None:
         chosen = QColorDialog.getColor(
-            self.effective_color(), self, "Farbe fuer das " +
-            ("dunkle" if self._scheme == "dark" else "helle") + " Schema",
+            self.effective_color(), self,
+            "Farbe fuer das " + ("dunkle" if self._scheme == "dark" else "helle") + " Schema",
         )
         if chosen.isValid():
             self._stored[self._scheme] = chosen.name()
@@ -266,24 +299,88 @@ class ColorEditor(QWidget):
     def _refresh(self) -> None:
         color = self.effective_color()
         eigen = self._scheme in self._stored
-        textfarbe = "#111111" if color.lightness() > 128 else "#f0f0f0"
-        self._button.setStyleSheet(
-            "background-color: " + color.name()
-            + "; color: " + textfarbe
-            + "; border: 1px solid rgba(128,128,128,0.6); border-radius: 3px"
-        )
-        self._button.setText(color.name() + ("" if eigen else " (Vorgabe)"))
+        self._swatch.set_color(color)
+        self._name.setText(color.name() + ("" if eigen else "  (Vorgabe)"))
         self._reset.setEnabled(eigen)
         self.setToolTip(
-            self._definition.key
-            + " - gilt fuer das "
-            + ("dunkle" if self._scheme == "dark" else "helle")
-            + " Schema"
+            self._definition.key + " - gilt fuer das "
+            + ("dunkle" if self._scheme == "dark" else "helle") + " Schema"
         )
 
 
-class SettingsDialog(QDialog):
-    """Zeigt und schreibt alle Einstellungen."""
+class PlainColorEditor(QWidget):
+    """Eine einzelne Farbe ohne Schema, etwa die Schrift des Splash."""
+
+    def __init__(self, definition: SettingDef, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self._definition = definition
+        self._value = str(definition.default)
+        layout = QHBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(6)
+        self._swatch = _Swatch()
+        layout.addWidget(self._swatch)
+        self._name = QLabel()
+        self._name.setMinimumWidth(110)
+        layout.addWidget(self._name)
+        choose = Button("Waehlen...")
+        choose.clicked.connect(self._choose)
+        layout.addWidget(choose)
+        layout.addStretch(1)
+        self.set_value(self._value)
+
+    def set_value(self, value: str) -> None:
+        self._value = str(value)
+        color = QColor(self._value)
+        self._swatch.set_color(color if color.isValid() else QColor("#808080"))
+        self._name.setText(self._value)
+
+    def value(self) -> str:
+        return self._value
+
+    def _choose(self) -> None:
+        current = QColor(self._value)
+        chosen = QColorDialog.getColor(current if current.isValid() else QColor("#ffffff"), self)
+        if chosen.isValid():
+            self.set_value(chosen.name())
+
+
+class PathEditor(QWidget):
+    """Ein Pfad zum Tippen, daneben die Auswahl ueber den Dateidialog."""
+
+    def __init__(self, mode: str, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self._mode = mode
+        layout = QHBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(6)
+        self.edit = LineEdit()
+        layout.addWidget(self.edit, 1)
+        choose = Button("...")
+        choose.setToolTip("Auswaehlen")
+        choose.clicked.connect(self._choose)
+        layout.addWidget(choose)
+
+    def text(self) -> str:
+        return self.edit.text().strip()
+
+    def setText(self, text: str) -> None:  # noqa: N802 - wie QLineEdit
+        self.edit.setText(str(text))
+
+    def _choose(self) -> None:
+        if self._mode == "file":
+            path, _filter = QFileDialog.getSaveFileName(
+                self, "Datenbankdatei waehlen", self.text(), "SQLite (*.db);;Alle Dateien (*)",
+                options=QFileDialog.Option.DontConfirmOverwrite,
+            )
+        else:
+            path = QFileDialog.getExistingDirectory(self, "Ordner waehlen", self.text())
+        if path:
+            self.setText(path)
+
+
+class SettingsDialog(Dialog):
+    """Zeigt und schreibt alle nuetzlichen Einstellungen."""
 
     def __init__(
         self,
@@ -291,40 +388,34 @@ class SettingsDialog(QDialog):
         analysis_service=None,
         parent: QWidget | None = None,
         *,
-        theme=None,
+        colors=None,
     ) -> None:
-        super().__init__(parent)
+        super().__init__("Einstellungen", parent)
         self._settings = settings
         self._analysis = analysis_service
-        # Der ThemeManager wird fuer die Farbregler gebraucht: sie muessen
-        # wissen, welches Schema gerade gilt und wie die Vorgabe darin
-        # aussieht - und nach einer Aenderung muss die Palette neu aufgeloest
-        # werden, damit die Farbe sofort erscheint statt erst nach Neustart.
-        #
-        # Schluesselwort-only: ein positionell eingefuegtes palette vor parent
-        # hat in M3 die Hervorhebung in allen Tabs stillschweigend zerstoert
-        # (siehe doc/STATUS.md).
-        if theme is None:
-            from app.gui.theme import ThemeManager
+        # Die Farbverwaltung wird fuer die Farbregler gebraucht: sie muessen
+        # wissen, welches Schema gerade gilt - und nach einer Aenderung muss
+        # die Palette neu aufgeloest werden, damit die Farbe sofort erscheint.
+        if colors is None:
+            from app.gui.colors import ColorScheme
 
-            theme = ThemeManager(settings.get_str("ui.theme"), settings)
-        self._theme = theme
-        self._palette = theme.palette
+            colors = ColorScheme(settings.get_str("ui.theme"), settings)
+        self._colors = colors
+        self._palette = colors.palette
         self._editors: dict[str, tuple[SettingDef, QWidget]] = {}
+        self._bootstrap_editors: dict[str, QWidget] = {}
         self._titles: list[str] = []
 
-        self.setWindowTitle("Einstellungen")
+        layout = QVBoxLayout(self.body)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(8)
 
-        layout = QVBoxLayout(self)
-
-        # Kategorien links statt Reiter oben. Neun Reiter brauchten 1404 Pixel
-        # Breite; das Fenster war 720 breit, und Qt blendete Pfeiltasten ein,
-        # mit denen die Haelfte der Kategorien unsichtbar war. Eine Liste
-        # waechst nach unten und bleibt vollstaendig lesbar.
         split = QHBoxLayout()
-        self._nav = QListWidget()
+        split.setSpacing(12)
+        self._nav = FolderList()
         self._nav.setFixedWidth(NAV_WIDTH)
-        self._nav.currentRowChanged.connect(self._on_category)
+        self._nav.SORTED = False
+        self._nav.current_changed.connect(self._on_category)
         split.addWidget(self._nav)
 
         self._pages = QStackedWidget()
@@ -332,38 +423,37 @@ class SettingsDialog(QDialog):
         layout.addLayout(split, 1)
 
         self._build_pages()
-        self._nav.setCurrentRow(0)
+        if self._titles:
+            self._nav.set_current(0)
 
         hint = QLabel(
             RESTART_MARK.strip()
             + " Diese Einstellung wird erst beim naechsten Programmstart wirksam."
+            "   Gespeichert in " + (settings.storage_description() or "der Registry")
         )
         hint.setWordWrap(True)
         layout.addWidget(hint)
 
-        buttons = QDialogButtonBox(
-            QDialogButtonBox.StandardButton.Ok
-            | QDialogButtonBox.StandardButton.Cancel
-            | QDialogButtonBox.StandardButton.RestoreDefaults
-        )
-        buttons.accepted.connect(self._on_accept)
-        buttons.rejected.connect(self.reject)
-        defaults = buttons.button(QDialogButtonBox.StandardButton.RestoreDefaults)
-        defaults.setText("Standardwerte")
-        defaults.clicked.connect(self._restore_defaults)
-        layout.addWidget(buttons)
+        buttons = QHBoxLayout()
+        buttons.setSpacing(6)
+        self._defaults_button = Button("Standardwerte")
+        self._defaults_button.clicked.connect(self._restore_defaults)
+        buttons.addWidget(self._defaults_button)
+        buttons.addStretch(1)
+        cancel = Button("Abbrechen")
+        cancel.clicked.connect(self.reject)
+        buttons.addWidget(cancel)
+        self._ok_button = Button("OK")
+        self._ok_button.setDefault(True)
+        self._ok_button.clicked.connect(self._on_accept)
+        buttons.addWidget(self._ok_button)
+        layout.addLayout(buttons)
 
         self.load()
         self._size_to_content()
 
     def _size_to_content(self) -> None:
-        """Waehlt eine Groesse, in die der umfangreichste Bereich passt.
-
-        Eine fest gesetzte Groesse war zu klein: der Bereich mit den meisten
-        Einstellungen musste gerollt werden, obwohl auf dem Bildschirm Platz
-        war. Gerechnet statt geraten - und nach oben begrenzt, damit der Dialog
-        auf einem kleinen Bildschirm nicht ueber den Rand hinauswaechst.
-        """
+        """Waehlt eine Groesse, in die der umfangreichste Bereich passt - begrenzt auf den Bildschirm."""
         needed = max(
             (self._pages.widget(i).widget().sizeHint().height()
              for i in range(self._pages.count())),
@@ -371,125 +461,146 @@ class SettingsDialog(QDialog):
         )
         screen = self.screen().availableGeometry() if self.screen() else None
         max_h = int(screen.height() * 0.85) if screen else 900
-        max_w = int(screen.width() * 0.7) if screen else 1100
-        width = min(max_w, NAV_WIDTH + LABEL_WIDTH + 2 * FIELD_WIDTH + 120)
-        self.resize(width, min(max_h, needed + 150))
+        max_w = int(screen.width() * 0.75) if screen else 1200
+        width = min(max_w, NAV_WIDTH + LABEL_WIDTH + 2 * FIELD_WIDTH + 200)
+        self.resize(width, min(max_h, needed + 190))
 
     # Aufbau -------------------------------------------------------------------
 
-    def _on_category(self, row: int) -> None:
-        if 0 <= row < self._pages.count():
+    def _on_category(self, row) -> None:
+        if isinstance(row, int) and 0 <= row < self._pages.count():
             self._pages.setCurrentIndex(row)
+
+    def _add_page(self, title: str, page: QWidget) -> None:
+        index = len(self._titles)
+        self._nav.add_item(index, title, data=index)
+        self._pages.addWidget(_scroll(page))
+        self._titles.append(title)
 
     def _build_pages(self) -> None:
         by_group: dict[str, list[SettingDef]] = {}
         for definition in all_defs():
+            if definition.key in NOT_IN_DIALOG:
+                continue
             by_group.setdefault(definition.group, []).append(definition)
 
         known = [name for name, _ in GROUPS]
-        # Eine Gruppe, die im Schema auftaucht, hier aber nicht benannt ist,
-        # bekommt trotzdem einen Reiter - sonst waere sie unerreichbar.
         ordered = list(GROUPS) + [
             (name, name) for name in sorted(by_group) if name not in known
         ]
-
         for group, title in ordered:
             definitions = by_group.get(group)
-            if not definitions:
-                continue
-            self._nav.addItem(title)
-            self._pages.addWidget(self._build_page(definitions))
-            self._titles.append(title)
+            if definitions:
+                self._add_page(title, self._build_page(definitions))
+        self._add_page(BOOTSTRAP_PAGE, self._build_bootstrap_page())
 
-    def _build_page(self, definitions: list[SettingDef]) -> QWidget:
+    def _form(self) -> tuple[QWidget, QFormLayout]:
+        """Eine Seite: das Formular oben, darunter freier Platz.
+
+        Ohne den Stretch am Ende verteilte das Formular die Hoehe des Fensters
+        auf seine Zeilen, und zwischen Liste und Knoepfen klafften Luecken.
+        """
         page = QWidget()
-        form = QFormLayout(page)
+        outer = QVBoxLayout(page)
+        outer.setContentsMargins(8, 8, 18, 8)
+        outer.setSpacing(0)
+        form = QFormLayout()
         form.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.AllNonFixedFieldsGrow)
         form.setLabelAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop)
         form.setFormAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop)
-        form.setHorizontalSpacing(20)
+        form.setHorizontalSpacing(18)
         form.setVerticalSpacing(10)
-        form.setContentsMargins(16, 16, 16, 16)
+        outer.addLayout(form)
+        outer.addStretch(1)
+        return page, form
 
-        # Reihenfolge des Schemas beibehalten, nicht alphabetisch nach
-        # Schluessel: im Schema stehen zusammengehoerige Einstellungen
-        # beieinander, alphabetisch reisst es sie auseinander.
+    def _label(self, text: str, tooltip: str) -> QLabel:
+        label = QLabel(text)
+        label.setWordWrap(True)
+        label.setFixedWidth(LABEL_WIDTH)
+        label.setToolTip(tooltip)
+        return label
+
+    def _build_page(self, definitions: list[SettingDef]) -> QWidget:
+        page, form = self._form()
+        # Reihenfolge des Schemas: zusammengehoerige Einstellungen bleiben beieinander.
         for definition in definitions:
             editor = self._build_editor(definition)
             self._editors[definition.key] = (definition, editor)
-
-            label = QLabel(
-                definition.description + (RESTART_MARK if definition.requires_restart else "")
+            label = self._label(
+                definition.description + (RESTART_MARK if definition.requires_restart else ""),
+                definition.key,
             )
-            label.setWordWrap(True)
-            label.setFixedWidth(LABEL_WIDTH)
-            # Der Schluessel steht im Tooltip: er ist die Verbindung zu
-            # Dokumentation und Fehlermeldungen, gehoert aber nicht dauerhaft
-            # in die Oberflaeche.
-            label.setToolTip(definition.key)
             editor.setToolTip(definition.key)
             form.addRow(label, editor)
+        return page
 
-        area = QScrollArea()
-        area.setWidgetResizable(True)
-        area.setWidget(page)
-        return area
+    def _build_bootstrap_page(self) -> QWidget:
+        page, form = self._form()
+        where = QLabel(
+            "Alle Einstellungen liegen in " + (self._settings.storage_description() or "der Registry")
+            + ". Die Werte hier braucht das Programm, bevor es die Datenbank oeffnet;"
+            " sie wirken erst nach einem Neustart."
+        )
+        where.setWordWrap(True)
+        form.addRow(where)
+        for name, title, mode in BOOTSTRAP_FIELDS:
+            if mode == "level":
+                editor: QWidget = Dropdown()
+                for level in ("DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"):
+                    editor.addItem(level, level)
+                editor.setFixedWidth(FIELD_WIDTH)
+            else:
+                editor = PathEditor(mode)
+            self._bootstrap_editors[name] = editor
+            form.addRow(self._label(title + RESTART_MARK, "Bootstrap\\" + name), editor)
+        return page
 
     def _build_editor(self, definition: SettingDef) -> QWidget:
-        """Ein Eingabefeld je Typ, mit einheitlicher Breite.
-
-        Die feste Breite ist keine Kosmetik: Zahlenfelder richten sich sonst
-        nach ihrem Wertebereich, und ein Bereich bis 86400 ergibt ein doppelt
-        so breites Feld wie einer bis 20. Untereinander sah das aus wie
-        hingewuerfelt.
-        """
+        """Ein Eingabefeld je Typ, mit einheitlicher Breite."""
         editor = self._create_editor(definition)
-        if isinstance(editor, ColorEditor):
-            return editor
         if isinstance(editor, (QSpinBox, QDoubleSpinBox, QComboBox)):
             editor.setFixedWidth(FIELD_WIDTH)
         elif isinstance(editor, QLineEdit):
             editor.setMinimumWidth(FIELD_WIDTH)
             editor.setMaximumWidth(2 * FIELD_WIDTH)
         elif isinstance(editor, ListEditor):
-            editor.setSizePolicy(
-                QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred
-            )
+            editor.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Maximum)
         return editor
 
     def _create_editor(self, definition: SettingDef) -> QWidget:
         if definition.key in OVERRIDABLE:
             return ColorEditor(definition, self._palette)
-
+        if definition.validator is color_value:
+            return PlainColorEditor(definition)
         if definition.type == "bool":
-            return QCheckBox()
-
+            return CheckBox()
         if definition.type == "list":
             return ListEditor(definition)
 
         allowed = definition.allowed
         if allowed:
-            box = QComboBox()
-            box.addItems(list(allowed))
+            box = Dropdown()
+            labels = CHOICE_LABELS.get(definition.key, {})
+            for value in allowed:
+                box.addItem(labels.get(value, value), value)
             return box
 
         bounds = definition.bounds
         if definition.type == "int":
-            spin = QSpinBox()
+            spin = SpinBox()
             low, high = bounds if bounds else (0, 1_000_000)
             spin.setRange(int(low), int(high))
             spin.setGroupSeparatorShown(int(high) >= 10000)
             return spin
-
         if definition.type == "float":
-            spin = QDoubleSpinBox()
+            spin = DoubleSpinBox()
             low, high = bounds if bounds else (0.0, 1_000_000.0)
             spin.setRange(float(low), float(high))
             spin.setDecimals(2)
             spin.setSingleStep(0.05 if float(high) <= 1.0 else 1.0)
             return spin
-
-        return QLineEdit()
+        return LineEdit()
 
     # Werte --------------------------------------------------------------------
 
@@ -497,16 +608,24 @@ class SettingsDialog(QDialog):
         """Uebernimmt die gespeicherten Werte in die Felder."""
         for key, (definition, editor) in self._editors.items():
             self._set_editor(editor, definition, self._settings.get(key))
+        values = self._settings.bootstrap_values()
+        for name, editor in self._bootstrap_editors.items():
+            value = str(values.get(name, ""))
+            if isinstance(editor, QComboBox):
+                index = editor.findData(value.upper())
+                editor.setCurrentIndex(index if index >= 0 else editor.findData("INFO"))
+            else:
+                editor.setText(value)
 
     def _set_editor(self, editor: QWidget, definition: SettingDef, value: Any) -> None:
-        if isinstance(editor, ColorEditor):
+        if isinstance(editor, (ColorEditor, PlainColorEditor)):
             editor.set_value(str(value or ""))
         elif isinstance(editor, QCheckBox):
             editor.setChecked(bool(value))
         elif isinstance(editor, ListEditor):
             editor.set_value(list(value or []))
         elif isinstance(editor, QComboBox):
-            index = editor.findText(str(value))
+            index = editor.findData(str(value))
             editor.setCurrentIndex(index if index >= 0 else 0)
         elif isinstance(editor, QSpinBox):
             editor.setValue(int(value))
@@ -516,14 +635,15 @@ class SettingsDialog(QDialog):
             editor.setText(str(value))
 
     def _editor_value(self, editor: QWidget) -> Any:
-        if isinstance(editor, ColorEditor):
+        if isinstance(editor, (ColorEditor, PlainColorEditor)):
             return editor.value()
         if isinstance(editor, QCheckBox):
             return editor.isChecked()
         if isinstance(editor, ListEditor):
             return editor.value()
         if isinstance(editor, QComboBox):
-            return editor.currentText()
+            data = editor.currentData()
+            return data if data is not None else editor.currentText()
         if isinstance(editor, (QSpinBox, QDoubleSpinBox)):
             return editor.value()
         if isinstance(editor, QLineEdit):
@@ -537,26 +657,17 @@ class SettingsDialog(QDialog):
             for key, (_definition, editor) in self._editors.items()
         }
 
+    def editor(self, key: str) -> QWidget | None:
+        entry = self._editors.get(key)
+        return entry[1] if entry else self._bootstrap_editors.get(key)
+
     # Schreiben ----------------------------------------------------------------
 
     def apply(self) -> tuple[list[str], list[str], bool]:
-        """Schreibt geaenderte Werte.
+        """Schreibt geaenderte Werte. Liefert (geschrieben, abgewiesen, neustart_noetig).
 
-        Liefert (geschrieben, abgewiesen, neustart_noetig). Jede Einstellung
-        wird einzeln geschrieben: ein ungueltiger Wert darf die uebrigen nicht
-        mitreissen.
-
-        **Warum hier jede Ausnahme abgefangen wird und nicht nur die
-        Pruefungsfehler.** Genau daran ist der Dialog im Betrieb gescheitert:
-        das Schreiben lief in einen `TimeoutError`, der hier nicht vorgesehen
-        war. Er verliess die Schleife, alle noch nicht bearbeiteten
-        Einstellungen wurden nie geschrieben, und das Programm zeigte den
-        Absturzdialog. Sichtbar wurde es als "die Hintergrundfarbe wird nicht
-        gespeichert" - sie stand in der Aufzaehlung hinter der Farbe, die den
-        Fehler ausloeste.
-
-        Das Versprechen des Absatzes darueber gilt fuer JEDEN Fehlschlag, nicht
-        nur fuer den ungueltigen Wert.
+        Jede Einstellung wird einzeln geschrieben, und JEDE Ausnahme wird
+        abgefangen: ein Fehlschlag darf die uebrigen nicht mitreissen.
         """
         written: list[str] = []
         rejected: list[str] = []
@@ -581,16 +692,30 @@ class SettingsDialog(QDialog):
             written.append(key)
             restart = restart or definition.requires_restart
 
+        stored = self._settings.bootstrap_values()
+        titles = {name: title for name, title, _mode in BOOTSTRAP_FIELDS}
+        for name, editor in self._bootstrap_editors.items():
+            value = editor.currentData() if isinstance(editor, QComboBox) else editor.text()
+            if str(value) == str(stored.get(name, "")):
+                continue
+            try:
+                self._settings.set_bootstrap_value(name, value)
+            except Exception as exc:  # noqa: BLE001 - siehe Docstring
+                rejected.append(titles.get(name, name) + ": " + str(exc))
+                continue
+            written.append("bootstrap." + name)
+            restart = True
+
         return written, rejected, restart
 
     def _on_accept(self) -> None:
         written, rejected, restart = self.apply()
 
         if rejected:
-            QMessageBox.warning(
-                self,
-                "Nicht uebernommen",
-                "Diese Einstellungen wurden nicht uebernommen:\n\n" + "\n".join(rejected),
+            controls.inform(
+                self, "Nicht uebernommen",
+                "Diese Einstellungen wurden nicht uebernommen:", "\n".join(rejected),
+                kind="warning",
             )
             self.load()
             return
@@ -598,17 +723,15 @@ class SettingsDialog(QDialog):
         if any(key in OVERRIDABLE for key in written):
             # Sofort sichtbar machen: eine Farbe, die erst nach einem Neustart
             # erscheint, laedt zum Herumprobieren nicht ein.
-            self._theme.refresh()
+            self._colors.refresh()
 
         if self._needs_reanalysis(written):
             self._offer_reanalysis()
 
         if restart:
-            QMessageBox.information(
-                self,
-                "Neustart noetig",
-                "Eine geaenderte Einstellung wird erst beim naechsten"
-                " Programmstart wirksam.",
+            controls.inform(
+                self, "Neustart noetig",
+                "Eine geaenderte Einstellung wird erst beim naechsten Programmstart wirksam.",
             )
         self.accept()
 
@@ -617,51 +740,52 @@ class SettingsDialog(QDialog):
         return any(key.split(".", 1)[0] in REANALYSE_GROUPS for key in written)
 
     def _offer_reanalysis(self) -> None:
-        """Bietet die Neuanalyse an, statt sie stillschweigend zu unterlassen.
-
-        Der Anstoss ist noetig, weil die Analyse sonst nicht laeuft und die
-        Aenderung wirkungslos bliebe. Gefragt wird trotzdem: bei einer grossen
-        Bibliothek dauert der Lauf, und wer nur die Schriftgroesse im Editor
-        sucht, soll nicht ungefragt eine Minute warten.
-        """
+        """Bietet die Neuanalyse an, statt sie stillschweigend zu unterlassen."""
         if self._analysis is None:
             return
-        answer = QMessageBox.question(
-            self,
-            "Analyse erneuern",
-            "Die geaenderten Werte betreffen die Analyse. Ohne einen neuen Lauf"
-            " bleiben Familien, Varianten und Baeume unveraendert.\n\n"
+        answer = controls.ask(
+            self, "Analyse erneuern",
             "Analyse jetzt erneuern?",
-            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
-            QMessageBox.StandardButton.Yes,
+            "Die geaenderten Werte betreffen die Analyse. Ohne einen neuen Lauf"
+            " bleiben Familien, Varianten und Baeume unveraendert.",
+            buttons=(("yes", "Jetzt erneuern"), ("no", "Spaeter")),
+            default="yes",
         )
-        if answer == QMessageBox.StandardButton.Yes:
+        if answer == "yes":
             self._analysis.start_analysis()
 
-    def _restore_defaults(self) -> None:
-        """Setzt die Felder des sichtbaren Reiters auf die Standardwerte.
+    def current_page_title(self) -> str:
+        index = self._pages.currentIndex()
+        return self._titles[index] if 0 <= index < len(self._titles) else ""
 
-        Bewusst nur den sichtbaren Reiter: ein Knopf, der unbemerkt auch die
-        Wurzelverzeichnisse leert, waere eine Falle. Geschrieben wird erst mit
-        OK.
+    def show_page(self, title: str) -> bool:
+        if title not in self._titles:
+            return False
+        self._nav.set_current(self._titles.index(title))
+        self._pages.setCurrentIndex(self._titles.index(title))
+        return True
+
+    def _restore_defaults(self) -> None:
+        """Setzt die Felder des sichtbaren Bereichs auf die Standardwerte.
+
+        Bewusst nur den sichtbaren: ein Knopf, der unbemerkt auch die
+        Wurzelverzeichnisse leert, waere eine Falle. Geschrieben wird erst mit OK.
         """
         page = self._pages.currentWidget()
         if page is None:
             return
-        title = self._titles[self._pages.currentIndex()]
-        answer = QMessageBox.question(
-            self,
-            "Standardwerte",
-            'Alle Einstellungen im Reiter "' + title + '" auf die Standardwerte'
-            " zuruecksetzen?\n\nGeschrieben wird erst mit OK.",
-            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
-            QMessageBox.StandardButton.No,
+        title = self.current_page_title()
+        answer = controls.ask(
+            self, "Standardwerte",
+            'Alle Einstellungen im Bereich "' + title + '" auf die Standardwerte zuruecksetzen?',
+            "Geschrieben wird erst mit OK.",
+            buttons=(("yes", "Zuruecksetzen"), ("no", "Abbrechen")),
+            default="no",
         )
-        if answer != QMessageBox.StandardButton.Yes:
+        if answer != "yes":
             return
-
         for key, (definition, editor) in self._editors.items():
-            if editor.isVisibleTo(page) or self._belongs_to(editor, page):
+            if self._belongs_to(editor, page):
                 self._set_editor(editor, definition, definition.default)
 
     @staticmethod

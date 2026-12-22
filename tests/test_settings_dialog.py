@@ -16,8 +16,13 @@ from PyQt6.QtWidgets import (
     QSpinBox,
 )
 
-from app.config.schema import SETTINGS, all_defs
-from app.gui.dialogs.settings_dialog import GROUPS, ListEditor, SettingsDialog
+from app.config.schema import NOT_IN_DIALOG, SETTINGS, all_defs
+from app.gui.dialogs.settings_dialog import (
+    BOOTSTRAP_PAGE,
+    GROUPS,
+    ListEditor,
+    SettingsDialog,
+)
 
 
 @pytest.fixture
@@ -30,14 +35,25 @@ def dialog(qapp, application):
 
 class TestAufbau:
     def test_jede_einstellung_ist_erreichbar(self, dialog) -> None:
-        """Keine Einstellung darf im Dialog fehlen - sonst ist sie unerreichbar."""
-        fehlend = {d.key for d in all_defs()} - set(dialog.values())
+        """Keine wirksame Einstellung darf im Dialog fehlen - sonst ist sie unerreichbar."""
+        fehlend = {d.key for d in all_defs()} - NOT_IN_DIALOG - set(dialog.values())
         assert not fehlend, "Nicht im Dialog: " + ", ".join(sorted(fehlend))
+
+    def test_einstellungen_ohne_wirkung_fehlen(self, dialog) -> None:
+        """Ein Regler, der nichts bewirkt, ist schlimmer als ein fehlender."""
+        assert not NOT_IN_DIALOG & set(dialog.values())
+
+    def test_ausgeblendet_ist_genau_die_schuldliste(self) -> None:
+        from tests.test_architecture import UNGELESENE_EINSTELLUNGEN
+
+        assert NOT_IN_DIALOG == UNGELESENE_EINSTELLUNGEN | {"system.config_version"}
 
     def test_keine_gruppe_ohne_kategorie(self, dialog) -> None:
         gruppen = {d.group for d in all_defs()}
         namen = dict(GROUPS)
         for gruppe in gruppen:
+            if all(d.key in NOT_IN_DIALOG for d in all_defs() if d.group == gruppe):
+                continue
             assert namen.get(gruppe, gruppe) in dialog._titles, (
                 "Gruppe '" + gruppe + "' hat keine Kategorie"
             )
@@ -46,10 +62,23 @@ class TestAufbau:
         assert dialog._nav.count() == dialog._pages.count() == len(dialog._titles)
 
     def test_kategorie_umschalten_wechselt_die_seite(self, dialog) -> None:
-        dialog._nav.setCurrentRow(2)
+        dialog._nav.set_current(2)
         assert dialog._pages.currentIndex() == 2
-        dialog._nav.setCurrentRow(0)
+        dialog._nav.set_current(0)
         assert dialog._pages.currentIndex() == 0
+        assert dialog.show_page(BOOTSTRAP_PAGE)
+        assert dialog.current_page_title() == BOOTSTRAP_PAGE
+
+    def test_halo_widgets(self, dialog) -> None:
+        from qt_controls_pyrs import (
+            HaloCheckBox, HaloDialog, HaloDropdown, HaloFolderList, HaloSpinBox,
+        )
+
+        assert isinstance(dialog, HaloDialog)
+        assert isinstance(dialog._nav, HaloFolderList)
+        assert isinstance(dialog._editors["index.scan_on_startup"][1], HaloCheckBox)
+        assert isinstance(dialog._editors["jobs.io_threads"][1], HaloSpinBox)
+        assert isinstance(dialog._editors["ui.theme"][1], HaloDropdown)
 
     def test_i18n_ist_verschwunden(self) -> None:
         """Mehrsprachigkeit wurde gestrichen; der tote Regler ist entfernt."""
@@ -82,8 +111,10 @@ class TestAufbau:
 
     def test_auswahl_stammt_aus_dem_validator(self, dialog) -> None:
         definition, editor = dialog._editors["ui.theme"]
-        vorhanden = [editor.itemText(i) for i in range(editor.count())]
+        vorhanden = [editor.itemData(i) for i in range(editor.count())]
         assert tuple(vorhanden) == definition.allowed
+        # Angezeigt wird ein lesbarer Name, gespeichert die Kennung.
+        assert editor.itemText(0) == "Wie Windows"
 
     def test_neustart_wird_gekennzeichnet(self, dialog) -> None:
         betroffen = [d for d in all_defs() if d.requires_restart]
@@ -214,7 +245,9 @@ class TestAussehen:
         """Eine Liste rollt notfalls, blendet aber nichts aus."""
         assert dialog._nav.count() >= 9
         for row in range(dialog._nav.count()):
-            assert dialog._nav.item(row).text().strip()
+            assert dialog._nav.text(row).strip()
+        assert "Splash" in dialog._titles
+        assert dialog._titles[-1] == BOOTSTRAP_PAGE
 
     def test_zahlenfelder_sind_gleich_breit(self, dialog) -> None:
         from PyQt6.QtWidgets import QComboBox, QDoubleSpinBox, QSpinBox
@@ -249,7 +282,8 @@ class TestAussehen:
 
     def test_reihenfolge_folgt_dem_schema(self, dialog) -> None:
         """Nicht alphabetisch: im Schema stehen verwandte Einstellungen beieinander."""
-        aus_schema = [d.key for d in all_defs() if d.group == "analysis"]
+        aus_schema = [d.key for d in all_defs()
+                      if d.group == "analysis" and d.key not in NOT_IN_DIALOG]
         im_dialog = [k for k in dialog._editors if k.startswith("analysis.")]
         assert im_dialog == aus_schema
 
@@ -264,11 +298,11 @@ class TestFarbregler:
     """
 
     def _dialog(self, application, wahl: str):
-        from app.gui.theme import ThemeManager
+        from app.gui.colors import ColorScheme
 
         application.build_services()
-        theme = ThemeManager(wahl, application.settings)
-        return SettingsDialog(application.settings, application.analysis_service, theme=theme), theme
+        theme = ColorScheme(wahl, application.settings)
+        return SettingsDialog(application.settings, application.analysis_service, colors=theme), theme
 
     def test_jeder_regler_zeigt_auf_etwas_das_es_gibt(self) -> None:
         """Frueher stand hier eine feste Anzahl - das hat nichts geprueft.
@@ -280,7 +314,7 @@ class TestFarbregler:
         """
         import dataclasses
 
-        from app.gui.theme import OVERRIDABLE, Palette
+        from app.gui.colors import OVERRIDABLE, Palette
 
         felder = {f.name for f in dataclasses.fields(Palette)}
         for schluessel, ziele in OVERRIDABLE.items():
@@ -289,25 +323,13 @@ class TestFarbregler:
             for feld in ziele:
                 assert feld in felder, "kein solches Palettenfeld: " + feld
 
-    def test_die_rahmenfarben_sind_einstellbar(self) -> None:
-        """Alle Flaechen sind gleich gefaerbt - die Rahmen tragen die Gliederung."""
-        from app.gui.theme import OVERRIDABLE
+    def test_die_signalfarbe_ist_einstellbar(self) -> None:
+        """Strich unter dem Tab, Markierung im Ordnerbaum, Auswahl."""
+        from app.gui.colors import OVERRIDABLE
 
-        assert OVERRIDABLE.get("ui.color_accent") == ("accent",)
-        assert OVERRIDABLE.get("ui.color_accent_dim") == ("accent_dim",)
-
-    def test_die_hintergrundfarbe_trifft_alle_flaechen(self) -> None:
-        """Eine Einstellung, vier Felder.
-
-        Waere hier nur `window` genannt, faerbte sie die Leisten um und liesse
-        Editor, Kachelraster und Eingabefelder auf dem alten Wert - genau der
-        Flickenteppich, den die eine Flaechenfarbe beseitigt hat.
-        """
-        from app.gui.theme import OVERRIDABLE
-
-        assert set(OVERRIDABLE["ui.color_background"]) == {
-            "window", "surface", "tile_background", "input_background",
-        }
+        assert "accent" in OVERRIDABLE["ui.color_accent"]
+        assert "ui.color_background" not in OVERRIDABLE
+        assert "ui.color_accent_dim" not in OVERRIDABLE
 
     def test_regler_zeigt_die_vorgabe_des_aktiven_schemas(self, qapp, application) -> None:
         from app.gui.dialogs.settings_dialog import ColorEditor
@@ -320,11 +342,11 @@ class TestFarbregler:
         dialog.deleteLater()
 
     def test_aenderung_trifft_nur_das_aktive_schema(self, qapp, application) -> None:
-        from app.gui.theme import ThemeManager
+        from app.gui.colors import ColorScheme
 
         dialog, theme = self._dialog(application, "dark")
         _definition, editor = dialog._editors["ui.color_segment_rare"]
-        vorher_hell = ThemeManager("light", application.settings).palette.segment_rare.name()
+        vorher_hell = ColorScheme("light", application.settings).palette.segment_rare.name()
 
         editor._stored["dark"] = "#7f1d1d"
         geschrieben, abgewiesen, _neustart = dialog.apply()
@@ -332,7 +354,7 @@ class TestFarbregler:
 
         theme.refresh()
         assert theme.palette.segment_rare.name() == "#7f1d1d"
-        nachher_hell = ThemeManager("light", application.settings).palette.segment_rare.name()
+        nachher_hell = ColorScheme("light", application.settings).palette.segment_rare.name()
         assert nachher_hell == vorher_hell, "Das helle Schema wurde mitveraendert"
         dialog.deleteLater()
 
@@ -443,3 +465,50 @@ class TestEinFehlschlagReisstNichtsMit:
 
         assert written == []
         assert rejected
+
+
+class TestPfadeUndProtokoll:
+    """Die Bootstrap-Werte liegen ebenfalls in der Registry und sind hier einstellbar."""
+
+    def test_werte_erscheinen(self, dialog, application) -> None:
+        werte = application.settings.bootstrap_values()
+        assert dialog.editor("db_path").text() == werte["db_path"]
+        assert dialog.editor("log_level").currentData() == werte["log_level"]
+
+    def test_aenderung_wird_gespeichert_und_verlangt_neustart(self, dialog, application) -> None:
+        dialog.editor("log_level").setCurrentIndex(dialog.editor("log_level").findData("DEBUG"))
+        dialog.editor("log_dir").setText("D:/logs-neu")
+
+        geschrieben, abgewiesen, neustart = dialog.apply()
+
+        assert not abgewiesen
+        assert {"bootstrap.log_level", "bootstrap.log_dir"} <= set(geschrieben)
+        assert neustart is True
+        werte = application.settings.bootstrap_values()
+        assert (werte["log_level"], werte["log_dir"]) == ("DEBUG", "D:/logs-neu")
+
+    def test_leerer_pfad_wird_abgewiesen(self, dialog, application) -> None:
+        vorher = application.settings.bootstrap_values()["db_path"]
+        dialog.editor("db_path").setText("")
+        _geschrieben, abgewiesen, _neustart = dialog.apply()
+        assert abgewiesen
+        assert application.settings.bootstrap_values()["db_path"] == vorher
+
+    def test_speicherort_steht_im_dialog(self, dialog, application) -> None:
+        from PyQt6.QtWidgets import QLabel
+
+        ort = application.settings.storage_description()
+        assert ort
+        assert any(ort in label.text() for label in dialog.findChildren(QLabel))
+
+
+class TestSplashSeite:
+    def test_farben_haben_einen_farbregler(self, dialog) -> None:
+        from app.gui.dialogs.settings_dialog import PlainColorEditor
+
+        _definition, editor = dialog._editors["ui.splash_text_color"]
+        assert isinstance(editor, PlainColorEditor)
+        assert editor.value() == "#dec84a"
+        editor.set_value("#112233")
+        geschrieben, abgewiesen, _ = dialog.apply()
+        assert "ui.splash_text_color" in geschrieben and not abgewiesen

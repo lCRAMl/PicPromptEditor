@@ -34,6 +34,7 @@ class TestStartup:
             assert result.applied_migrations == [
                 "1:initial",
                 "2:token_stats_denominator",
+                "3:settings_to_registry",
             ]
             assert (tmp_path / "library.db").exists()
             assert (tmp_path / "thumbnails").is_dir()

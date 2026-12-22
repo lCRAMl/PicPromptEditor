@@ -1,8 +1,8 @@
 """Vorschau eines ausgewaehlten Bildes: Bildansicht plus Prompt.
 
-Bewusst ein Controller und kein fertiges Layout. Das Bibliothekstab ordnet
-Editor und Bildansicht dreispaltig neben dem Ordnerbaum an, ein Ergebnistab
-zweispaltig neben dem Kachelraster. Waere die Vorschau ein Widget mit festem
+Bewusst ein Controller und kein fertiges Layout. Der Bibliothekstab und die
+Ergebnistabs stellen Bild und Prompt rechts neben das Kachelraster
+untereinander, der Detailtab nebeneinander. Waere die Vorschau ein Widget mit festem
 Aufbau, muesste eine der beiden Anordnungen den Ladecode duplizieren.
 
 Der Controller erzeugt die Widgets, der Aufrufer platziert sie.
@@ -89,10 +89,6 @@ class PreviewController(QObject):
     def editor_panel(self) -> QWidget:
         """Editor mit Kopfzeile als ein Widget, fuer die Platzierung im Splitter."""
         panel = QWidget()
-        # Der Name ist der Anker fuer die Rahmenregel im Stylesheet. Ohne ihn
-        # gaebe es keine Moeglichkeit, genau diese Zusammenstellung aus
-        # Kopfzeile, Text und Legende als eine Flaeche zu umranden.
-        panel.setObjectName("editorPanel")
         layout = QVBoxLayout(panel)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(2)

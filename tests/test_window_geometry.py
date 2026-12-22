@@ -15,26 +15,34 @@ aussagekraeftig. Dort wird uebersprungen. Vollstaendig laufen die Tests mit
 from __future__ import annotations
 
 import pytest
-from PyQt6.QtCore import QSettings
 from PyQt6.QtGui import QCloseEvent, QGuiApplication
 
+from app.config.store import SECTION_WINDOW
 from app.gui.main_window import MainWindow
 
-TEST_SCOPE = "PicPromptEditorTest"
+
+class _Fensterzustand:
+    """Der Abschnitt Window im Konfigurationsspeicher der Testanwendung.
+
+    Die Testanwendung schreibt in eine JSON-Datei statt in die Registry - der
+    echte Zweig HKEY_CURRENT_USER\\Software\\PicPromptEditor bleibt unberuehrt.
+    """
+
+    def __init__(self, store) -> None:
+        self._store = store
+
+    def clear(self) -> None:
+        self._store.delete_section(SECTION_WINDOW)
+
+    def value(self, name: str):
+        return self._store.read(SECTION_WINDOW).get(name)
 
 
 @pytest.fixture
-def eigener_speicher(monkeypatch):
-    """Nicht in den echten Registry-Zweig schreiben."""
-    store = QSettings(TEST_SCOPE, "MainWindow")
-    store.clear()
-    store.sync()
-    monkeypatch.setattr(
-        MainWindow, "_qsettings", lambda self: QSettings(TEST_SCOPE, "MainWindow")
-    )
-    yield store
-    store.clear()
-    store.sync()
+def eigener_speicher(application):
+    speicher = _Fensterzustand(application.store)
+    speicher.clear()
+    yield speicher
 
 
 @pytest.fixture
@@ -109,17 +117,17 @@ class TestGeometrie:
         das ist richtig so.
         """
         erstes = fenster()
-        erstes._main_splitter.setSizes([700, 300])
+        erstes._splitters["preview"].setSizes([700, 300])
         for _ in range(20):
             qapp.processEvents()
-        vorher = erstes._main_splitter.sizes()
+        vorher = erstes._splitters["preview"].sizes()
         if sum(vorher) == 0:
             pytest.skip("Der Teiler hat keine Ausdehnung")
         anteil_vorher = vorher[0] / sum(vorher)
         erstes.close()
         qapp.processEvents()
 
-        nachher = fenster()._main_splitter.sizes()
+        nachher = fenster()._splitters["preview"].sizes()
         anteil_nachher = nachher[0] / sum(nachher)
         assert anteil_nachher == pytest.approx(anteil_vorher, abs=0.05), (
             "Aufteilung " + str(vorher) + " -> " + str(nachher)
@@ -135,7 +143,6 @@ class TestGeometrie:
         """
         window = fenster()
         eigener_speicher.clear()
-        eigener_speicher.sync()
         assert eigener_speicher.value("geometry") is None
 
         # Das Signal von Hand ausloesen; qapp.quit() wuerde die Testsitzung
@@ -151,16 +158,16 @@ class TestGeometrie:
     def test_closeEvent_sichert(self, qapp, fenster, eigener_speicher) -> None:
         window = fenster()
         eigener_speicher.clear()
-        eigener_speicher.sync()
         window.closeEvent(QCloseEvent())
         assert eigener_speicher.value("geometry") is not None
 
 
 class TestKachelraster:
-    """Die Fensterbreite rastet auf ganze Kachelspalten ein.
+    """Der Teiler neben dem Kachelraster rastet auf ganze Kachelspalten ein.
 
-    Gemeldet: nach dem Umbau des Stils passte das Einrasten nicht mehr - die
-    letzte Spalte war um ein paar Bildpunkte angeschnitten.
+    Gemeldet war einmal: die letzte Spalte war um ein paar Bildpunkte
+    angeschnitten. Die Ursache - ein Rollbalken, der erst beim Ueberlaufen
+    erscheint - gilt fuer die HaloScrollBar genauso.
     """
 
     def test_der_rollbalken_ist_immer_reserviert(self, qapp) -> None:
@@ -175,20 +182,20 @@ class TestKachelraster:
         from PyQt6.QtCore import Qt
 
         from app.gui.library.thumbnail_view import ThumbnailView
-        from app.gui.theme import _LIGHT
+        from app.gui.colors import LIGHT
         from app.services.selection_service import SelectionService
 
-        view = ThumbnailView(_LIGHT, SelectionService())
+        view = ThumbnailView(LIGHT, SelectionService())
         assert view.verticalScrollBarPolicy() == Qt.ScrollBarPolicy.ScrollBarAlwaysOn, (
             "Ohne feste Reserve springt die Sichtfensterbreite"
         )
 
     def test_die_sichtfensterbreite_springt_nicht(self, qapp) -> None:
         from app.gui.library.thumbnail_view import ThumbnailView
-        from app.gui.theme import _LIGHT
+        from app.gui.colors import LIGHT
         from app.services.selection_service import SelectionService
 
-        view = ThumbnailView(_LIGHT, SelectionService())
+        view = ThumbnailView(LIGHT, SelectionService())
         view.resize(900, 400)
         view.show()
         qapp.processEvents()
@@ -236,15 +243,22 @@ class TestTrennerEinrasten:
         assert snapped_sizes([5, 500], 10) is None, "wuerde das Raster ausloeschen"
         assert snapped_sizes([], 10) is None
 
+    def test_die_bibliothek_hat_einen_einraster(self, qapp, fenster) -> None:
+        from app.gui.library.grid_snap import GridSnapper
+
+        window = fenster()
+        assert isinstance(window._snapper, GridSnapper)
+        assert window._snapper.snap_now() in (True, False)
+
     def test_der_kacheltab_hat_einen_einraster(self, qapp, application) -> None:
         from app.gui.library.grid_snap import GridSnapper
         from app.gui.tabs.result_tab import ResultTab
-        from app.gui.theme import _LIGHT
+        from app.gui.colors import LIGHT
 
         application.build_services()
         tab = ResultTab(
             application,
-            _LIGHT,
+            LIGHT,
             application.selection_service,
             title="Test",
             key="test:1",

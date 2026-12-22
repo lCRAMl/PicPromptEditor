@@ -18,6 +18,7 @@ from app.application import Application
 def _print_report(report: dict, duration: float, schema: int, notes: list[str]) -> None:
     print(APP_NAME + " " + __version__)
     print("  Start          : " + format(duration, ".3f") + " s")
+    print("  Konfiguration  : " + str(report.get("config_store", "?")))
     print("  Schema         : v" + str(schema))
     print("  Datenbank      : " + str(report.get("db_path", "?")))
     print("  Thumbnail-Cache: " + str(report.get("thumbnail_cache_dir", "?")))
@@ -41,8 +42,9 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="app", description=APP_NAME)
     parser.add_argument("--version", action="version", version=APP_NAME + " " + __version__)
     parser.add_argument(
-        "--bootstrap", metavar="PFAD", default=None,
-        help="Alternative Bootstrap-Konfigurationsdatei (fuer Tests oder Zweitinstanz)",
+        "--config", "--bootstrap", dest="config", metavar="PFAD", default=None,
+        help="Konfiguration in dieser JSON-Datei statt in der Registry"
+             " (fuer Tests oder eine Zweitinstanz)",
     )
     parser.add_argument(
         "--check", action="store_true", help="Nur Startsequenz pruefen, keine Oberflaeche"
@@ -50,7 +52,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--json", action="store_true", help="Statusbericht als JSON")
     args = parser.parse_args(argv)
 
-    application = Application(bootstrap_file=args.bootstrap)
+    application = Application(bootstrap_file=args.config)
     result = application.startup()
 
     if not result.ok:
@@ -85,13 +87,11 @@ def _run_gui(application: Application) -> int:
     qt_app.setOrganizationName(APP_NAME)
 
     # Vor dem Hauptfenster: die Widgets sollen gleich in der richtigen Farbe
-    # entstehen. Wird der Stil erst danach gesetzt, blitzt das Fenster kurz
-    # hell auf, und einzelne Widgets behalten ihre beim Bau gelesenen Farben.
-    from app.gui.theme import apply_application_style
+    # entstehen. Die Halo-Widgets aus QtControlsPyRS lesen die Palette beim
+    # Zeichnen; ein spaeter gesetzter Stil liesse das Fenster kurz hell
+    # aufblitzen.
+    from app.gui.colors import apply_application_style
 
-    # settings mitgeben: sonst entsteht das Fenster in den Standardfarben des
-    # Schemas, und die eingestellte Hintergrund- oder Akzentfarbe erscheint
-    # erst, nachdem der Einstellungsdialog einmal mit OK geschlossen wurde.
     apply_application_style(
         application.settings.get_str("ui.theme"), settings=application.settings
     )
@@ -102,6 +102,9 @@ def _run_gui(application: Application) -> int:
 
     window = MainWindow(application)
     window.show()
+    # Der Splash kommt, wenn das Fenster steht: das Laden der Bibliothek
+    # laeuft im Hintergrund, das Video spielt also fluessig.
+    window.start_splash_if_enabled()
 
     try:
         return qt_app.exec()

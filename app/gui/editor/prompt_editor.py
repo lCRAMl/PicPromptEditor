@@ -19,7 +19,8 @@ from PyQt6.QtWidgets import QMenu, QPlainTextEdit, QTextEdit, QWidget
 from app.dto.models import PromptData
 from app.gui.common.offsets import translate
 from app.gui.editor.highlighter import SegmentHighlighter, SegmentSpan
-from app.gui.theme import Palette
+from app.gui.colors import Palette
+from app.gui.common.controls import halo_scrollbars
 
 
 class PromptEditor(QPlainTextEdit):
@@ -37,11 +38,12 @@ class PromptEditor(QPlainTextEdit):
         self._prompt: PromptData | None = None
 
         if palette is None:
-            from app.gui.theme import _LIGHT
+            from app.gui.colors import LIGHT
 
-            palette = _LIGHT
+            palette = LIGHT
         self.highlighter = SegmentHighlighter(self.document(), palette)
 
+        halo_scrollbars(self)
         self.setReadOnly(True)
         self.setLineWrapMode(QPlainTextEdit.LineWrapMode.WidgetWidth)
         self.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)

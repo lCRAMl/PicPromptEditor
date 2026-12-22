@@ -33,7 +33,7 @@ from app.gui.compare.row_heights import (
     is_aligned,
 )
 from app.gui.compare.scroll_sync import synchronized_value
-from app.gui.theme import _LIGHT
+from app.gui.colors import LIGHT
 
 LF = chr(10)
 
@@ -149,8 +149,8 @@ class TestEchteWidgets:
     @pytest.fixture
     def flaechen(self, qapp):
         ergebnis = compare_texts(LANG_A, LANG_B)
-        links = DiffPane(LEFT, _LIGHT)
-        rechts = DiffPane(RIGHT, _LIGHT)
+        links = DiffPane(LEFT, LIGHT)
+        rechts = DiffPane(RIGHT, LIGHT)
         for flaeche in (links, rechts):
             flaeche.resize(320, 400)  # schmal genug fuer echten Umbruch
             flaeche.show_result(ergebnis)
@@ -241,7 +241,7 @@ class TestEchteWidgets:
     def test_zeilennummern_ueberspringen_den_platzhalter(self, qapp) -> None:
         """Die Nummer danach zaehlt weiter, als waere nichts gewesen."""
         ergebnis = compare_texts(LF.join(["A", "C"]), LF.join(["A", "B", "C"]))
-        flaeche = DiffPane(LEFT, _LIGHT)
+        flaeche = DiffPane(LEFT, LIGHT)
         flaeche.show_result(ergebnis)
         assert flaeche._numbers == (1, None, 2)
 
@@ -249,7 +249,7 @@ class TestEchteWidgets:
         """Wer den Prompt herauskopiert, will den Prompt - nicht die Anzeige."""
         links_text = LF.join(["A", "C"])
         ergebnis = compare_texts(links_text, LF.join(["A", "B", "C"]))
-        flaeche = DiffPane(LEFT, _LIGHT)
+        flaeche = DiffPane(LEFT, LIGHT)
         flaeche.show_result(ergebnis)
 
         assert flaeche.toPlainText() == LF.join(["A", "", "C"]), "Anzeige"
@@ -262,21 +262,21 @@ class TestEchteWidgets:
         ergebnis = compare_texts(
             LF.join(["Kopf", "a1", "Fuss"]), LF.join(["Kopf", "b1", "Fuss"])
         )
-        flaeche = DiffPane(LEFT, _LIGHT)
+        flaeche = DiffPane(LEFT, LIGHT)
         flaeche.show_result(ergebnis)
 
         normal = flaeche._row_color(ergebnis.rows[1])
         flaeche.set_current_block(0)
         hervorgehoben = flaeche._row_color(ergebnis.rows[1])
         assert hervorgehoben != normal
-        assert hervorgehoben == _LIGHT.diff_current
+        assert hervorgehoben == LIGHT.diff_current
 
     def test_platzhalter_schlaegt_den_zustand(self, qapp) -> None:
         """Eine Zeile, die es hier nicht gibt, ist grau - unabhaengig vom Rest."""
         ergebnis = compare_texts(LF.join(["A", "C"]), LF.join(["A", "B", "C"]))
-        flaeche = DiffPane(LEFT, _LIGHT)
+        flaeche = DiffPane(LEFT, LIGHT)
         flaeche.show_result(ergebnis)
-        assert flaeche._row_color(ergebnis.rows[1]) == _LIGHT.diff_placeholder
+        assert flaeche._row_color(ergebnis.rows[1]) == LIGHT.diff_placeholder
 
     def test_gemalte_farben_stimmen_mit_der_rangfolge(self, qapp) -> None:
         """Nachgemessen an den PIXELN, nicht an `_row_color`.
@@ -292,7 +292,7 @@ class TestEchteWidgets:
 
             Wortunterschied  ueber  Zeilenfarbe  ueber  Grundfarbe
         """
-        flaeche = DiffPane(LEFT, _LIGHT, font_size=10)
+        flaeche = DiffPane(LEFT, LIGHT, font_size=10)
         flaeche.resize(400, 60)
         flaeche.show_result(compare_texts("Speed = 100;", "Speed = 120;"))
         flaeche.show()
@@ -307,21 +307,21 @@ class TestEchteWidgets:
                 gefunden.get(bild.pixelColor(x, hoehe).name(), 0) + 1
             )
 
-        assert _LIGHT.diff_block.name() in gefunden, (
+        assert LIGHT.diff_block.name() in gefunden, (
             "Die Zeilenfarbe fehlt ganz. Gefunden: " + str(sorted(gefunden))
         )
-        assert _LIGHT.diff_word.name() in gefunden, (
+        assert LIGHT.diff_word.name() in gefunden, (
             "Die Wortmarkierung wird verdeckt - genau der Fehler, den die"
             " Extraauswahl verursacht hat. Gefunden: " + str(sorted(gefunden))
         )
-        assert gefunden[_LIGHT.diff_block.name()] > gefunden[_LIGHT.diff_word.name()], (
+        assert gefunden[LIGHT.diff_block.name()] > gefunden[LIGHT.diff_word.name()], (
             "Die Wortmarkierung deckt mehr Flaeche ab als die Zeile - dann"
             " markiert sie nicht ein Wort, sondern die halbe Zeile"
         )
 
     def test_zeilenfarbe_reicht_bis_zum_rand(self, qapp) -> None:
         """WinMerge faerbt die ganze Zeile, nicht nur bis zum letzten Zeichen."""
-        flaeche = DiffPane(LEFT, _LIGHT, font_size=10)
+        flaeche = DiffPane(LEFT, LIGHT, font_size=10)
         flaeche.resize(400, 60)
         flaeche.show_result(compare_texts("ab", "cd"))
         flaeche.show()
@@ -329,13 +329,13 @@ class TestEchteWidgets:
             qapp.processEvents()
 
         bild = flaeche.grab().toImage()
-        assert bild.pixelColor(380, 14).name() == _LIGHT.diff_block.name(), (
+        assert bild.pixelColor(380, 14).name() == LIGHT.diff_block.name(), (
             "Weit rechts vom Text endet die Faerbung"
         )
 
     def test_platzhalter_wird_grau_gemalt(self, qapp) -> None:
         """Eine Zeile ohne ein einziges Zeichen - ueber Zeichenformate unmoeglich."""
-        flaeche = DiffPane(LEFT, _LIGHT, font_size=10)
+        flaeche = DiffPane(LEFT, LIGHT, font_size=10)
         flaeche.resize(400, 90)
         flaeche.show_result(compare_texts(LF.join(["A", "C"]), LF.join(["A", "B", "C"])))
         flaeche.show()
@@ -344,11 +344,11 @@ class TestEchteWidgets:
 
         mitte = flaeche.row_top(1) + flaeche.effective_heights()[1] / 2
         bild = flaeche.grab().toImage()
-        assert bild.pixelColor(200, int(mitte)).name() == _LIGHT.diff_placeholder.name()
+        assert bild.pixelColor(200, int(mitte)).name() == LIGHT.diff_placeholder.name()
 
     def test_leeres_ergebnis_stuerzt_nicht_ab(self, qapp) -> None:
         """Ein leeres Qt-Dokument hat immer genau einen Block, nicht null."""
-        flaeche = DiffPane(LEFT, _LIGHT)
+        flaeche = DiffPane(LEFT, LIGHT)
         flaeche.show_result(None)
         assert flaeche.toPlainText() == ""
         assert flaeche._numbers == ()

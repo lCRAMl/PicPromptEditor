@@ -349,12 +349,59 @@ class TestMainWindow:
 
         window = MainWindow(running_app)
         try:
-            assert window._tabs.count() == 1
-            assert window._tabs.tabText(0) == "Bibliothek"
+            titles = [window._tabs.tabText(i) for i in range(window._tabs.count())]
+            assert titles == ["Bibliothek", "Neueste Prompt-Paare", "Neueste Vorlagen"]
+            assert window._tabs.tabsClosable()
+            for index in range(3):
+                assert not window._tabs.isTabClosable(index), (
+                    "die festen Tabs duerfen nicht schliessbar sein"
+                )
+            # Qt legt fuer die festen Tabs keine eigenen Schliessknoepfe an.
             bar = window._tabs.tabBar()
-            assert bar.tabButton(0, bar.ButtonPosition.RightSide) is None, (
-                "das Bibliothekstab darf nicht schliessbar sein"
-            )
+            assert bar.tabButton(0, bar.ButtonPosition.RightSide) is None
+        finally:
+            window.close()
+
+    def test_bibliothek_aufbau(self, qapp, running_app) -> None:
+        """Links der Ordnerbaum ueber die ganze Hoehe, rechts oben die Suche,
+        darunter Kachelraster | Bild ueber Prompt."""
+        from PyQt6.QtCore import Qt
+        from qt_controls_pyrs import HaloFolderList, HaloTabWidget
+
+        from app.gui.main_window import MainWindow
+
+        window = MainWindow(running_app)
+        try:
+            assert isinstance(window._tabs, HaloTabWidget)
+            library = window._splitters["library"]
+            assert library.widget(0) is window._folder_tree
+            assert isinstance(window._folder_tree, HaloFolderList)
+            right = library.widget(1)
+            assert right.layout().itemAt(0).widget() is window._search
+            content = window._splitters["content"]
+            assert right.layout().itemAt(1).widget() is content
+            assert content.widget(0) is window._explorer
+            preview = window._splitters["preview"]
+            assert content.widget(1) is preview
+            assert preview.orientation() == Qt.Orientation.Vertical
+            assert preview.widget(0) is window._preview.image_view
+        finally:
+            window.close()
+
+    def test_neueste_tabs_werden_beim_start_gefuellt(self, qapp, running_app) -> None:
+        from app.gui.main_window import MainWindow
+
+        window = MainWindow(running_app)
+        try:
+            newest, templates = window.fixed_tabs()
+            assert pump_until(qapp, lambda: newest.explorer.item_count() > 0, 20000)
+            assert newest.explorer.origin_text.startswith("Neueste Prompt-Paare")
+            assert templates.explorer.origin_text.startswith("Neueste Vorlagen")
+            # Strg+N holt den Tab nach vorn, statt einen zweiten zu oeffnen.
+            count = window._tabs.count()
+            window._open_newest_pairs()
+            assert window._tabs.currentWidget() is newest
+            assert window._tabs.count() == count
         finally:
             window.close()
 
@@ -363,14 +410,14 @@ class TestMainWindow:
 
         window = MainWindow(running_app)
         try:
-            assert pump_until(qapp, lambda: window._folder_tree._items, 20000)
+            assert pump_until(qapp, lambda: window._folder_tree.count(), 20000)
             nodes = {n.name: n for n in running_app.image_service.folder_tree()}
             window._on_folder_selected(nodes["shoot_a"], False)
 
             model = window._explorer.model
             assert pump_until(qapp, lambda: model.rowCount() > 0, 20000)
             assert model.rowCount() == 6
-            assert "shoot_a" in window._status._origin.text()
+            assert "shoot_a" in window._status.origin()
         finally:
             window.close()
 
@@ -379,7 +426,7 @@ class TestMainWindow:
 
         window = MainWindow(running_app)
         try:
-            assert pump_until(qapp, lambda: window._folder_tree._items, 20000)
+            assert pump_until(qapp, lambda: window._folder_tree.count(), 20000)
             nodes = {n.name: n for n in running_app.image_service.folder_tree()}
             window._on_folder_selected(nodes["shoot_a"], False)
             model = window._explorer.model

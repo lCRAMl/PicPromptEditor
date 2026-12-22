@@ -24,7 +24,7 @@ import pytest
 
 from app.dto.models import ImageItem, ResultSet
 from app.gui.library.thumbnail_view import ThumbnailView
-from app.gui.theme import _LIGHT
+from app.gui.colors import LIGHT
 from app.services.selection_service import SelectionService
 
 ANZAHL = 3000
@@ -50,7 +50,7 @@ def view(qapp):
     """Eine Ansicht mit dreitausend Kacheln, vollstaendig ausgelegt."""
     import time
 
-    instance = ThumbnailView(_LIGHT, SelectionService())
+    instance = ThumbnailView(LIGHT, SelectionService())
     instance.thumbnail_model.set_results(
         ResultSet(items=[make_item(i) for i in range(ANZAHL)], origin="test")
     )

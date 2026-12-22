@@ -342,11 +342,11 @@ class TestHighlighter:
         from PyQt6.QtWidgets import QPlainTextEdit
 
         from app.gui.editor.highlighter import SegmentHighlighter
-        from app.gui.theme import _LIGHT
+        from app.gui.colors import LIGHT
 
         editor = QPlainTextEdit()
         editor.setPlainText(text)
-        highlighter = SegmentHighlighter(editor.document(), _LIGHT, min_idf=1.5)
+        highlighter = SegmentHighlighter(editor.document(), LIGHT, min_idf=1.5)
         return editor, highlighter
 
     def test_span_lookup_by_position(self, qapp) -> None:
@@ -398,7 +398,7 @@ class TestSegmentSearchInWindow:
         from app.gui.main_window import MainWindow
 
         window = MainWindow(app)
-        assert pump_until(qapp, lambda: window._folder_tree._items, 20000)
+        assert pump_until(qapp, lambda: window._folder_tree.count(), 20000)
         return window
 
     def test_editor_gets_highlight_spans(self, qapp, app) -> None:

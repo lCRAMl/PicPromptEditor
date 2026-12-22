@@ -32,6 +32,7 @@ liefert Kanten.
 from __future__ import annotations
 
 import heapq
+from itertools import repeat
 import math
 from dataclasses import dataclass
 from typing import Callable, Iterable, Sequence
@@ -179,7 +180,17 @@ class SimilarityEngine:
     # Intern -------------------------------------------------------------------
 
     def _weight(self, segments: Iterable[int]) -> float:
-        return sum(self._idf.get(segment, 0.0) for segment in segments)
+        """Summe der Unterscheidungskraft aller Segmente.
+
+        Bewusst ohne Generatorausdruck: im Betrieb brach der Analysejob hier
+        einmal mit "TypeError: 'code' object is not iterable" ab - der
+        Interpreter hatte statt der Segmentmenge das Codeobjekt des
+        Generatorausdrucks in der Hand. Das ist kein Fehler dieser Zeile,
+        sondern ein Ausrutscher unter Last (mehrere Analysefaeden, C-Erweiterungen
+        daneben), aber er trifft genau den heissesten Pfad der Berechnung.
+        `map` ueber `dict.get` braucht kein Codeobjekt und ist dazu schneller.
+        """
+        return sum(map(self._idf.get, segments, repeat(0.0)))
 
     def _build_index(self, vectors: Sequence[PromptVector]) -> dict[int, list[int]]:
         """Invertierter Index, beschraenkt auf hinreichend seltene Segmente."""

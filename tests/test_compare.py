@@ -382,7 +382,7 @@ class TestCompareTab:
         from app.gui.main_window import MainWindow
 
         window = MainWindow(app)
-        assert pump_until(qapp, lambda: window._folder_tree._items, 20000)
+        assert pump_until(qapp, lambda: window._folder_tree.count(), 20000)
         return window
 
     def test_two_marks_enable_the_action(self, qapp, app) -> None:
@@ -629,7 +629,7 @@ class TestOriginalpfadWirdAbgelehnt:
         from app.gui.main_window import MainWindow
 
         window = MainWindow(app)
-        assert pump_until(qapp, lambda: window._folder_tree._items, 20000)
+        assert pump_until(qapp, lambda: window._folder_tree.count(), 20000)
         ids = image_ids(app)
         app.selection_service.toggle(ids["p0.jpg"])
         app.selection_service.toggle(ids["p1.jpg"])

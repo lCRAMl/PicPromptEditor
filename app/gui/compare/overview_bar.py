@@ -27,7 +27,7 @@ from PyQt6.QtGui import QColor, QPainter, QPaintEvent
 from PyQt6.QtWidgets import QWidget
 
 from app.analysis.textdiff import ComparisonResult, DiffStatus, DifferenceBlock
-from app.gui.theme import Palette
+from app.gui.colors import Palette
 
 #: Breite der Leiste. Schmal genug, um neben dem Text nicht zu stoeren, breit
 #: genug, um mit der Maus getroffen zu werden.

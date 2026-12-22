@@ -78,6 +78,10 @@ class GridSnapper(QObject):
         self._timer.timeout.connect(self.snap_now)
         splitter.splitterMoved.connect(lambda *_a: self._timer.start())
 
+    def schedule(self) -> None:
+        """Rastet ein, sobald Ruhe eingekehrt ist - etwa nach einer Groessenaenderung des Fensters."""
+        self._timer.start()
+
     def snap_now(self) -> bool:
         """Rastet sofort ein. Liefert, ob etwas veraendert wurde."""
         if self._busy:

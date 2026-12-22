@@ -9,6 +9,38 @@ Alles Weitere steht hier und in [ARCHITECTURE.md](ARCHITECTURE.md).
 
 ---
 
+## Stand: M11 abgeschlossen (22.12.2026)
+
+**M11 - Oberflaeche aus QtControlsPyRS, Konfiguration in der Registry.**
+
+* Oberflaeche neu: drei feste Tabs (Bibliothek, Neueste Prompt-Paare, Neueste
+  Vorlagen), dahinter schliessbare. Bibliothek: Ordnerbaum links ueber die
+  ganze Hoehe, Volltextsuche oben, Kachelraster mit Sortierung in der Mitte,
+  Bild ueber Prompt rechts. Alle Bedienelemente aus QtControlsPyRS
+  (`app/gui/common/controls.py`).
+* In QtControlsPyRS neu (0.5.0): `HaloFolderList` (der Ordnerbaum) und
+  schliessbare Reiter im `HaloTabWidget`; dazu eine Absicherung in `StatusBar`.
+* Theme und Iconset entfernt (`app/gui/theme.py`, `app/gui/icons.py`,
+  `app/gui/assets/themes`, `app/gui/assets/icons`); uebrig ist
+  `app/gui/colors.py` mit Fusion-Palette und semantischen Farben.
+* Konfiguration in `HKEY_CURRENT_USER\Software\PicPromptEditor`
+  (Bootstrap, Settings, Window, Meta). Alte `bootstrap.json` und Tabelle
+  `settings` werden beim ersten Start uebernommen; Migration 3 entfernt die
+  Tabelle (Schema v3).
+* Konfigurationsdialog neu auf `HaloDialog`, mit Seite "Pfade und Protokoll"
+  (Bootstrap-Werte) und "Splash"; Einstellungen ohne Wirkung ausgeblendet.
+* Splash (`app/gui/splash.py`, Video `splash_ChristinaRicci.webp` aus
+  SplashScreenPython) beim Start und unter Hilfe > Ueber; `AUTOBUILD.py` rechnet
+  den Text ins Video wie im APIImageGenerator.
+* Vier gemeldete Fehler behoben, je ein Test in `tests/test_gemeldete_fehler.py`:
+  `TimeoutError` beim Beenden, `'code' object is not iterable` in der
+  Aehnlichkeit, beschaedigte Bilder als NAS-Fehler (und bei jedem Hinsehen neu
+  gemeldet), umbenannter "Neuer Ordner" als NAS-Fehler.
+
+Die Abschnitte unten beschreiben die frueheren Meilensteine und sind
+geschichtlich; wo sie Theme, `bootstrap.json` oder die Tabelle `settings`
+nennen, gilt der Stand oben.
+
 ## Stand: M10 abgeschlossen
 
 | Meilenstein | Inhalt | Status |

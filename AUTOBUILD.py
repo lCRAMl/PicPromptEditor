@@ -1,15 +1,25 @@
-"""AUTOBUILD - Version festschreiben und die Anwendung paketieren.
+"""AUTOBUILD - Version festschreiben, Splash-Text ins Video rechnen, paketieren.
 
-Ein Aufruf, drei Schritte:
+Ein Aufruf:
 
-    python AUTOBUILD.py
+    python AUTOBUILD.py [--allow-no-overlay] [--version-only] [--keep-build]
 
-  1. Version bestimmen (aus Git, sonst aus app/__init__.py) und in
-     `build_version.py` schreiben. Die Anwendung liest diese Datei beim Start
-     und zeigt die Version in der Titelzeile.
-  2. Mit PyInstaller eine einzelne .exe bauen, deren Dateiname die Version
-     traegt.
-  3. Eine Verknuepfung daneben legen und den Bauplatz aufraeumen.
+  1. Version bestimmen (aus Git, sonst aus app/__init__.py).
+  2. Den Text des Splash (Programmname, Version, Bauzeit, Commit) ins Video
+     rechnen: qt_splash.bake legt ihn als Overlay auf die Flaeche aus dem
+     Splash-Projekt (splash_ChristinaRicci.splash.json, angelegt im Splash
+     Studio des SplashScreenPython-Projekts). Fehlt dafuer etwas, bricht der
+     Bau ab, BEVOR irgendetwas geschrieben ist; mit --allow-no-overlay geht
+     es ohne weiter, und der Splash zeichnet den Text zur Laufzeit.
+  3. `build_version.py` schreiben. Die Anwendung liest sie beim Start und
+     zeigt die Version in Titelzeile und Splash.
+  4. Mit PyInstaller eine einzelne .exe bauen, deren Dateiname die Version
+     traegt. Mit dabei: Programmsymbol, Splash-Video samt Projekt und Overlay
+     (unter app/gui/assets/splashvid).
+  5. Eine Startmenue-Verknuepfung ohne Version im Namen anlegen, damit eine
+     einmal angeheftete Kachel jeden neuen Bau startet, und aufraeumen.
+
+Angepasst aus dem APIImageGenerator; das Splash-Video ist dasselbe.
 
 **Die Falle dieses Projekts:** PyQt6 und PySide6 liegen in derselben
 Python-Installation und bringen gleichnamige Qt6-DLLs mit. Sammelt PyInstaller
@@ -17,9 +27,9 @@ PySide6 mit ein, gewinnt beim Start die falsche DLL, und die fertige .exe
 stirbt beim Import von QtCore. PySide6 wird deshalb ausdruecklich
 ausgeschlossen - das ist die wichtigste Zeile in dieser Datei.
 
-Ohne Git funktioniert der Lauf ebenfalls: dann liefert app/__init__.py die
-Version, und Commit-Angaben bleiben leer. Beides ist ein gueltiger Zustand -
-der Bau darf nicht davon abhaengen, ob gerade ein Repository danebenliegt.
+Die Einstellungen der .exe liegen in der Registry
+(HKEY_CURRENT_USER\\Software\\PicPromptEditor); neben die .exe muss deshalb
+keine Konfigurationsdatei.
 """
 
 from __future__ import annotations
@@ -28,8 +38,8 @@ import argparse
 import os
 import shutil
 import subprocess
-import tempfile
 import sys
+import tempfile
 import time
 from datetime import datetime
 from pathlib import Path
@@ -56,8 +66,22 @@ ASSET_PATHS: dict[str, str] = {
 ICON_PATH = ROOT / "app" / "gui" / "assets" / "PPEicon.ico"
 
 #: Was NICHT eingesammelt werden darf. PySide6 und shiboken6 kollidieren mit
-#: PyQt6; die uebrigen sind Testwerkzeuge, die im Paket nichts verloren haben.
-EXCLUDED = ("PySide6", "shiboken6", "PyQt5", "pytest", "_pytest", "pytestqt")
+#: PyQt6; die uebrigen sind Testwerkzeuge und Bauhelfer (qt_splash.bake mit
+#: OpenCV rechnet nur hier das Overlay), die im Paket nichts verloren haben.
+EXCLUDED = (
+    "PySide6", "shiboken6", "PyQt5", "pytest", "_pytest", "pytestqt",
+    "cv2", "qt_splash.bake",
+)
+
+#: qt_controls_pyrs laedt manche Module erst beim ersten Zugriff (_LAZY in
+#: dessen __init__.py); PyInstaller sieht solche Importe nicht. Dieses Programm
+#: benutzt keines davon (Upload, ReferenceThumb) - die Liste bleibt deshalb
+#: leer, tests/test_autobuild.py prueft, dass das so stimmt.
+HIDDEN_IMPORTS: list[str] = []
+
+
+class BuildAborted(Exception):
+    """Der Bau bricht mit dieser Meldung ab, bevor etwas geschrieben wird."""
 
 
 # =========================
@@ -112,11 +136,88 @@ def write_version_file(version: str, build_time: str, commit: str, url: str) -> 
 
 
 # =========================
+# Splash: Video, Projekt, Overlay
+# =========================
+
+def _splash_module():
+    """app.gui.splash - braucht qt_splash; erst hier geladen, damit --version-only ohne geht."""
+    from app.gui import splash
+
+    return splash
+
+
+def splash_files() -> list[Path]:
+    """Video und Splash-Projekt aus dem SplashScreenPython-Projekt; ohne Projekt die aeltere Tracking-Datei."""
+    splash = _splash_module()
+    project = splash.SPLASH_VIDEO_DIR / splash.SPLASH_PROJECT_NAME
+    extra = project if project.exists() else splash.SPLASH_VIDEO_DIR / splash.SPLASH_TRACKING_NAME
+    return [splash.SPLASH_VIDEO_DIR / splash.SPLASH_VIDEO_NAME, extra]
+
+
+def bake_splash_overlay(build_info, out_dir, *, allow_no_overlay=False, video=None, project=None):
+    """Rechnet den Text des Splash ins Video, mit genau den Werten, die die .exe zeigt.
+
+    Schreibt <video>.overlay.webp und <video>.overlay.json nach out_dir und gibt
+    beide Pfade zurueck; die .exe bekommt sie neben das Video. Fehlt etwas
+    (Projekt, Text-/Look-Einstellungen, qt_splash.bake) oder passt etwas nicht,
+    bricht der Bau ab (BuildAborted). Mit allow_no_overlay geht es ohne Overlay
+    weiter; dann zeichnet der Splash den Text wie beim Start aus dem Quellcode.
+    """
+    def give_up(reason):
+        if not allow_no_overlay:
+            raise BuildAborted(reason)
+        print("  WARNUNG " + reason)
+        print("  --allow-no-overlay: Bau ohne Overlay, der Splash zeichnet den Text zur Laufzeit")
+        return []
+
+    try:
+        splash = _splash_module()
+        from qt_splash import SplashConfig
+        from qt_splash.bake import TextContent
+        from qt_splash.bake.overlay import bake_overlay
+    except ImportError as exc:
+        return give_up("Splash-Overlay: qt_splash.bake fehlt (" + str(exc) + ")"
+                       " - pip install -r requirements-dev.txt")
+
+    video = Path(video or splash.SPLASH_VIDEO_DIR / splash.SPLASH_VIDEO_NAME)
+    project = Path(project or splash.SPLASH_VIDEO_DIR / splash.SPLASH_PROJECT_NAME)
+    if not project.exists():
+        return give_up("Splash-Overlay: Projekt fehlt: " + str(project) + " - im Splash Studio"
+                       " anlegen (SplashScreenPython: python tools/splash_studio.py)")
+
+    text = splash.splash_text(build_info)
+    content = TextContent(
+        text.program_name, text.version, text.lines,
+        text.link.text if text.link is not None else None,
+        SplashConfig().version_format,      # wie in app/gui/splash.py: build_splash_config aendert es nicht
+    )
+    parts = [text.program_name, text.version, *text.lines, content.link_text]
+    print("  Splash-Overlay: " + " / ".join(part for part in parts if part))
+    stage = [""]
+
+    def progress(name, done, total):
+        if name != stage[0]:
+            stage[0] = name
+            print("     " + name + " ...", flush=True)
+
+    try:
+        result = bake_overlay(project, content, Path(out_dir), media=video, progress=progress)
+    except Exception as exc:  # BakeError (Text passt nicht, Medium fehlt ...) und alles andere
+        return give_up("Splash-Overlay nicht gerechnet: " + type(exc).__name__ + ": " + str(exc))
+
+    size_mb = result.overlay.stat().st_size / 1e6
+    print("  Splash-Overlay: %d Frames, %dx%d px, %.1f MB, in %.1f s"
+          % (result.frames, result.box[0], result.box[1], size_mb, result.seconds))
+    return [result.overlay, result.metadata]
+
+
+# =========================
 # Bauen
 # =========================
 
 
-def build(exe_name: str) -> None:
+def build(exe_name: str, splash_overlay=()) -> None:
+    """splash_overlay: die Dateien von bake_splash_overlay; sie kommen neben das Video."""
     command = [
         sys.executable,
         "-m",
@@ -133,10 +234,19 @@ def build(exe_name: str) -> None:
 
     for module in EXCLUDED:
         command.append("--exclude-module=" + module)
+    for module in HIDDEN_IMPORTS:
+        command.append("--hidden-import=" + module)
 
     for source, target in ASSET_PATHS.items():
         if (ROOT / source).exists():
             command.append("--add-data=" + str(ROOT / source) + os.pathsep + target)
+
+    bundled = _splash_module().BUNDLED_VIDEO_DIR
+    for splash_file in [*splash_files(), *map(Path, splash_overlay)]:
+        if splash_file.exists():
+            command.append("--add-data=" + str(splash_file) + os.pathsep + bundled)
+        else:
+            print("  WARNUNG Splash-Datei fehlt, Bau ohne sie: " + str(splash_file))
 
     if ICON_PATH.exists():
         command.append("--icon=" + str(ICON_PATH))
@@ -230,7 +340,7 @@ def clean() -> None:
 # =========================
 
 
-def main(argv: list[str] | None = None) -> int:
+def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="Baut PicPromptEditor als .exe")
     parser.add_argument(
         "--version-only",
@@ -242,7 +352,17 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help="Bauverzeichnis nicht loeschen (zur Fehlersuche)",
     )
-    args = parser.parse_args(argv)
+    parser.add_argument(
+        "--allow-no-overlay",
+        action="store_true",
+        help="Auch bauen, wenn der Splash-Text nicht ins Video gerechnet werden kann"
+             " (der Splash zeichnet ihn dann zur Laufzeit)",
+    )
+    return parser.parse_args(argv)
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = parse_args(argv)
 
     version, commit, url = get_version()
     build_time = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
@@ -253,15 +373,28 @@ def main(argv: list[str] | None = None) -> int:
         print("  Commit     : " + commit)
     print("  Zeitpunkt  : " + build_time)
 
-    write_version_file(version, build_time, commit, url)
     if args.version_only:
+        write_version_file(version, build_time, commit, url)
         return 0
 
     safe_version = version.replace("+", "_").replace(" ", "_").replace("/", "-")
     exe_name = APP_NAME.replace(" ", "") + "_" + safe_version
 
-    OUTPUT_DIR.mkdir(exist_ok=True)
-    build(exe_name)
+    # Das Overlay nur fuer diesen Bau; PyInstaller kopiert es in die .exe.
+    with tempfile.TemporaryDirectory(prefix="splash_overlay_") as overlay_dir:
+        try:
+            info = _splash_module().BuildInfo(APP_NAME, version, build_time, commit, url)
+            overlay = bake_splash_overlay(
+                info, Path(overlay_dir), allow_no_overlay=args.allow_no_overlay
+            )
+        except BuildAborted as exc:
+            print("\nBau abgebrochen: " + str(exc))
+            print("   Ohne gerechneten Splash-Text bauen: python AUTOBUILD.py --allow-no-overlay")
+            return 1
+
+        write_version_file(version, build_time, commit, url)
+        OUTPUT_DIR.mkdir(exist_ok=True)
+        build(exe_name, overlay)
 
     exe_path = OUTPUT_DIR / (exe_name + ".exe")
     create_shortcut(APP_NAME.replace(" ", ""), exe_path)

@@ -16,7 +16,7 @@ from PyQt6.QtCore import Qt
 from PyQt6.QtGui import QColor
 from PyQt6.QtWidgets import QHBoxLayout, QLabel, QWidget
 
-from app.gui.theme import Palette
+from app.gui.colors import Palette
 
 SWATCH = 11
 
@@ -68,17 +68,26 @@ class HighlightLegend(QWidget):
         self._intro = QLabel("Einfaerbung:")
         layout.addWidget(self._intro)
 
-        self._rare = ColorSwatch("selten - macht diesen Prompt aus")
-        self._common = ColorSwatch("Textbaustein - steht in vielen Prompts")
-        self._negative = ColorSwatch("Negativ-Prompt")
+        # Kurze Namen, die Erklaerung steht im Tooltip. Mit den ausgeschriebenen
+        # Saetzen war die Legende 640 Bildpunkte breit und hielt die ganze
+        # Vorschauspalte so breit - im Bibliothekstab blieb dem Kachelraster
+        # daneben dann nur noch eine einzige Spalte.
+        self._rare = ColorSwatch("selten")
+        self._rare.setToolTip("Macht diesen Prompt aus")
+        self._common = ColorSwatch("Textbaustein")
+        self._common.setToolTip("Steht in vielen Prompts")
+        self._negative = ColorSwatch("Negativ")
+        self._negative.setToolTip("Gehoert zum Negativ-Prompt")
         for swatch in (self._rare, self._common, self._negative):
             layout.addWidget(swatch)
 
         # Nur im Evolutionsbaum sichtbar: dort faerbt der Editor nach
         # Aenderung statt nach Haeufigkeit, und ohne Legende waere die
         # abweichende Farbe unerklaerlich.
-        self._added = ColorSwatch("neu gegenueber dem Elternknoten")
+        self._added = ColorSwatch("neu")
+        self._added.setToolTip("Neu gegenueber dem Elternknoten")
         self._modified = ColorSwatch("geaendert")
+        self._modified.setToolTip("Geaendert gegenueber dem Elternknoten")
         for swatch in (self._added, self._modified):
             swatch.setVisible(False)
             layout.addWidget(swatch)
@@ -109,7 +118,7 @@ class HighlightLegend(QWidget):
     def set_threshold_hint(self, min_idf: float) -> None:
         """Nennt den Schwellwert, ab dem ein Segment als selten gilt."""
         self._rare.setToolTip(
-            "Ab einer Unterscheidungskraft von "
+            "Macht diesen Prompt aus - ab einer Unterscheidungskraft von "
             + format(min_idf, ".1f")
             + " (Einstellung ui.highlight_min_idf)"
         )

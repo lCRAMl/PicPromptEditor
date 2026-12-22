@@ -335,7 +335,7 @@ class TestEvolutionTab:
         from app.gui.main_window import MainWindow
 
         window = MainWindow(app)
-        assert pump_until(qapp, lambda: window._folder_tree._items, 20000)
+        assert pump_until(qapp, lambda: window._folder_tree.count(), 20000)
         return window
 
     def test_tab_opens_with_the_tree(self, qapp, app) -> None:
@@ -582,13 +582,13 @@ class TestBaumUebersichtlich:
 
     def _tab(self, qapp, app):
         from app.gui.evolution.evolution_tab import EvolutionTab
-        from app.gui.theme import _LIGHT
+        from app.gui.colors import LIGHT
 
         build_trees(qapp, app)
         familien = app.evolution_service.families()
         assert familien, "Ohne Baum ist der Test sinnlos"
         baum = app.evolution_service.tree_for_cluster(familien[0]["cluster_id"])
-        return EvolutionTab(app, baum, _LIGHT, font_size=10)
+        return EvolutionTab(app, baum, LIGHT, font_size=10)
 
     def test_keine_symbole_in_den_zeilen(self, qapp, app) -> None:
         tab = self._tab(qapp, app)
@@ -711,12 +711,12 @@ class TestFamilienauswahl:
         self, qapp, app
     ) -> None:
         from app.gui.evolution.evolution_tab import EvolutionTab
-        from app.gui.theme import _LIGHT
+        from app.gui.colors import LIGHT
 
         build_trees(qapp, app)
         familien = app.evolution_service.families()
         baum = app.evolution_service.tree_for_cluster(familien[0]["cluster_id"])
-        tab = EvolutionTab(app, baum, _LIGHT, font_size=10)
+        tab = EvolutionTab(app, baum, LIGHT, font_size=10)
         try:
             assert tab._family.count() >= 1
             assert tab._family.currentData() == baum.cluster_id, (
@@ -728,7 +728,7 @@ class TestFamilienauswahl:
 
     def test_umschalten_laedt_den_anderen_baum(self, qapp, app) -> None:
         from app.gui.evolution.evolution_tab import EvolutionTab, evolution_key
-        from app.gui.theme import _LIGHT
+        from app.gui.colors import LIGHT
 
         build_trees(qapp, app)
         familien = app.evolution_service.families()
@@ -736,7 +736,7 @@ class TestFamilienauswahl:
             pytest.skip("Die Testbibliothek hat nur eine Familie mit Baum")
 
         baum = app.evolution_service.tree_for_cluster(familien[0]["cluster_id"])
-        tab = EvolutionTab(app, baum, _LIGHT, font_size=10)
+        tab = EvolutionTab(app, baum, LIGHT, font_size=10)
         try:
             ziel = familien[1]["cluster_id"]
             tab._family.setCurrentIndex(tab._family.findData(ziel))
@@ -749,12 +749,12 @@ class TestFamilienauswahl:
     def test_das_fuellen_loest_kein_umschalten_aus(self, qapp, app) -> None:
         """Ohne Sperre laedt das Fuellen der Liste sofort einen anderen Baum."""
         from app.gui.evolution.evolution_tab import EvolutionTab
-        from app.gui.theme import _LIGHT
+        from app.gui.colors import LIGHT
 
         build_trees(qapp, app)
         familien = app.evolution_service.families()
         baum = app.evolution_service.tree_for_cluster(familien[-1]["cluster_id"])
-        tab = EvolutionTab(app, baum, _LIGHT, font_size=10)
+        tab = EvolutionTab(app, baum, LIGHT, font_size=10)
         try:
             assert tab._tree.cluster_id == baum.cluster_id
         finally:

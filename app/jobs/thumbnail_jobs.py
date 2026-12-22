@@ -29,13 +29,39 @@ class ThumbnailBatchResult:
     ready:    (image_id, thumbnail_key, size_px, bytes) - direkt anzeigbar
     records:  (thumbnail_key, size_px, rel_path, bytes) - fuer die Tabelle thumbnails
     states:   (state, image_id)                         - fuer images.thumbnail_state
+    broken:   thumbnail_keys, deren Datei kein lesbares Bild ist
     """
 
     ready: list[tuple[int, str, int, bytes]] = field(default_factory=list)
     records: list[tuple[str, int, str, int]] = field(default_factory=list)
     states: list[tuple[int, int]] = field(default_factory=list)
+    broken: list[str] = field(default_factory=list)
     failed: int = 0
     skipped: int = 0
+
+
+def is_content_error(exc: BaseException) -> bool:
+    """Ob die Datei gelesen wurde, aber kein brauchbares Bild enthaelt.
+
+    Dann hat das NAS geantwortet - der Fehler liegt in der Datei (abgebrochen
+    geschrieben, falsche Endung, unbekanntes Format), nicht im Zugriff. Frueher
+    zaehlte auch das als Zugriffsfehler: ein paar beschaedigte Bilder in Folge
+    konnten so die NAS-Sperre ausloesen, obwohl die Freigabe tadellos lief.
+    """
+    from PIL import Image, UnidentifiedImageError
+
+    if isinstance(exc, (UnidentifiedImageError, Image.DecompressionBombError, SyntaxError)):
+        return True
+    if isinstance(exc, (FileNotFoundError, PermissionError, TimeoutError, ConnectionError)):
+        return False
+    if isinstance(exc, ValueError):
+        return True
+    text = str(exc).lower()
+    return any(
+        hint in text
+        for hint in ("cannot identify image", "truncated", "broken data stream",
+                     "image file is", "decoder", "not a ", "unrecognized")
+    )
 
 
 class ThumbnailJob(Job):
@@ -87,16 +113,31 @@ class ThumbnailJob(Job):
             except TargetUnavailableError:
                 result.skipped += 1
                 continue
-            except (OSError, ValueError) as exc:
+            except (OSError, ValueError, SyntaxError) as exc:
                 result.failed += 1
-                result.states.append((int(ThumbnailState.FAILED), item.id))
-                self._health.record_failure(item.full_path, exc)
-                self._reporter.warning(
-                    "jobs.thumbnails",
-                    "Vorschaubild nicht erzeugbar: " + item.filename,
-                    message_key="thumbnails:render_failed",
-                    details=str(exc),
-                )
+                if is_content_error(exc):
+                    # Die Datei kam an, ist aber kein Bild: kein NAS-Problem.
+                    # Gemeldet wird je Datei einmal; der Zustand FAILED haelt
+                    # sie vom naechsten Versuch ab, bis sie sich aendert. Ein
+                    # Zugriffsfehler setzt ihn NICHT - nach einem NAS-Aussetzer
+                    # soll das Bild beim naechsten Hinsehen kommen.
+                    result.states.append((int(ThumbnailState.FAILED), item.id))
+                    self._health.record_success(item.full_path)
+                    result.broken.append(key)
+                    self._reporter.warning(
+                        "jobs.thumbnails",
+                        "Bilddatei beschaedigt oder kein Bild: " + item.filename,
+                        message_key="thumbnails:broken:" + key,
+                        details=item.full_path + "\n\n" + str(exc),
+                    )
+                else:
+                    self._health.record_failure(item.full_path, exc)
+                    self._reporter.warning(
+                        "jobs.thumbnails",
+                        "Vorschaubild nicht erzeugbar: " + item.filename,
+                        message_key="thumbnails:render_failed",
+                        details=item.full_path + "\n\n" + str(exc),
+                    )
                 continue
 
             self._health.record_success(item.full_path)

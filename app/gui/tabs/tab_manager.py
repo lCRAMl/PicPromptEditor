@@ -5,8 +5,9 @@ Drei Aufgaben, die sonst im Hauptfenster verstreut liegen wuerden:
 * Doppeloeffnungen verhindern. Jeder Tab traegt einen Schluessel (etwa
   "search:golden sunlight" oder "detail:4711"). Ist er schon offen, wird er in
   den Vordergrund geholt statt ein zweites Mal erzeugt.
-* Das Bibliothekstab schuetzen. Es ist fest und traegt deshalb kein
-  Schliessen-Kreuz (Spezifikation 01).
+* Die festen Tabs schuetzen. Bibliothek, Neueste Prompt-Paare und Neueste
+  Vorlagen sind fest und tragen deshalb kein Schliessen-Kreuz
+  (Spezifikation 01); sie stehen nicht in dieser Verwaltung.
 * Obergrenze durchsetzen. Jeder Ergebnistab haelt ein eigenes Kachelmodell samt
   Vorschaubildern im Speicher; unbegrenzt viele offene Tabs waeren ein
   schleichendes Speicherleck. Der aelteste nicht angesehene Tab weicht.
@@ -20,7 +21,9 @@ Drei Aufgaben, die sonst im Hauptfenster verstreut liegen wuerden:
 from __future__ import annotations
 
 from PyQt6.QtCore import QObject, pyqtSignal
-from PyQt6.QtWidgets import QMessageBox, QTabWidget, QWidget
+from PyQt6.QtWidgets import QTabWidget, QWidget
+
+from app.gui.common import controls
 
 MAX_DYNAMIC_TABS = 12
 
@@ -71,6 +74,9 @@ class TabManager(QObject):
 
         index = self._tabs.addTab(widget, _elide(title))
         self._tabs.setTabToolTip(index, title)
+        set_closable = getattr(self._tabs, "setTabClosable", None)
+        if callable(set_closable):
+            set_closable(index, True)
         self._by_key[key] = widget
         self._order.append(key)
         self._enforce_limit()
@@ -140,14 +146,15 @@ class TabManager(QObject):
         self._remove(index, key, widget)
 
     def _frage_verwerfen(self, text: str) -> bool:
-        antwort = QMessageBox.question(
-            self._tabs,
+        antwort = controls.ask(
+            self._tabs.window(),
             "Nicht gespeicherte Aenderungen",
             text,
-            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
-            QMessageBox.StandardButton.No,
+            kind="warning",
+            buttons=(("yes", "Schliessen"), ("no", "Abbrechen")),
+            default="no",
         )
-        return antwort == QMessageBox.StandardButton.Yes
+        return antwort == "yes"
 
     def _remove(self, index: int, key: str, widget: QWidget | None) -> None:
         self._tabs.removeTab(index)

@@ -230,7 +230,7 @@ def window(qapp, tmp_path, library):
     from app.gui.main_window import MainWindow
 
     instance = MainWindow(app)
-    assert pump_until(qapp, lambda: instance._folder_tree._items, 20000)
+    assert pump_until(qapp, lambda: instance._folder_tree.count(), 20000)
     yield instance
     instance.close()
     app.shutdown()
@@ -247,7 +247,7 @@ class TestSearchIntoTabs:
     def test_search_fills_the_library_explorer(self, qapp, window) -> None:
         _select_folder(qapp, window, "shoot_a")
         window._on_search_requested("moonlight", SCOPE_LIBRARY)
-        assert pump_until(qapp, lambda: "Suche" in window._status._origin.text()
+        assert pump_until(qapp, lambda: "Suche" in window._status.origin()
                           or window._explorer.item_count() == 3, 20000)
         assert pump_until(qapp, lambda: window._explorer.item_count() == 3, 20000)
 
@@ -266,7 +266,7 @@ class TestSearchIntoTabs:
         _select_folder(qapp, window, "shoot_a")
         window._on_search_requested("gibtesnirgends", SCOPE_LIBRARY)
         assert pump_until(qapp, lambda: window._explorer.item_count() == 0, 20000)
-        assert "keine Treffer" in window._status._origin.text()
+        assert "keine Treffer" in window._status.origin()
 
     def test_clearing_the_search_restores_the_folder(self, qapp, window) -> None:
         _select_folder(qapp, window, "shoot_a")
@@ -401,7 +401,7 @@ class TestMarkerPainting:
         from app.dto.models import ImageItem, ResultSet, ThumbnailState
         from app.gui.library.delegate import ThumbnailDelegate
         from app.gui.library.thumbnail_model import ThumbnailModel
-        from app.gui.theme import _LIGHT
+        from app.gui.colors import LIGHT
 
         selection = SelectionService()
         model = ThumbnailModel(selection)
@@ -414,7 +414,7 @@ class TestMarkerPainting:
         if marked_slot is not None:
             selection.toggle(1)
 
-        delegate = ThumbnailDelegate(_LIGHT, 128)
+        delegate = ThumbnailDelegate(LIGHT, 128)
         canvas = QPixmap(160, 180)
         canvas.fill()
         option = QStyleOptionViewItem()
@@ -430,10 +430,10 @@ class TestMarkerPainting:
         assert plain != marked, "die Markierung muss sichtbar gezeichnet werden"
 
     def test_marker_colour_appears(self, qapp) -> None:
-        from app.gui.theme import _LIGHT
+        from app.gui.colors import LIGHT
 
         marked = self._render(0)
-        wanted = _LIGHT.marker_compare.rgb()
+        wanted = LIGHT.marker_compare.rgb()
         hits = sum(
             1
             for x in range(marked.width())

@@ -1,10 +1,16 @@
 """SettingsService - der einzige erlaubte Zugriffsweg auf Einstellungen.
 
 Ablauf beim Start (Spezifikation 11):
-  1. Alle Werte aus der Tabelle settings laden.
-  2. Fehlende Einstellungen aus der Registry ergaenzen und persistieren.
+  1. Alle Werte aus dem Konfigurationsspeicher laden - im Betrieb die
+     Windows-Registry, HKEY_CURRENT_USER\\Software\\PicPromptEditor\\Settings
+     (siehe store.py; frueher die Tabelle settings der Datenbank).
+  2. Fehlende Einstellungen aus dem Schema (schema.py) ergaenzen und speichern.
   3. Unbrauchbare Werte auf den Standardwert zuruecksetzen und protokollieren.
   4. Konfigurationsversion vergleichen und Migration ausfuehren.
+
+Daneben verwaltet der Dienst den Fensterzustand (Abschnitt Window) und die
+Bootstrap-Werte (Abschnitt Bootstrap) - beides liegt im selben Speicher, und
+die Oberflaeche soll keinen zweiten Weg dorthin kennen.
 
 Die Werte liegen anschliessend typisiert im Speicher. get() ist damit ein
 Dictionary-Zugriff ohne Datenbankverkehr und aus dem GUI-Thread unbedenklich.
@@ -19,9 +25,11 @@ from __future__ import annotations
 import threading
 from typing import Any, Callable
 
+from app.config.bootstrap import STORED_FIELDS, VALID_LEVELS
 from app.config.schema import CONFIG_VERSION, SETTINGS, SettingDef, ValidationError, all_defs
+from app.config.settings_store import StoreSettingsRepository
+from app.config.store import SECTION_BOOTSTRAP
 from app.core.errors import ErrorReporter
-from app.repositories.settings_repo import SettingsRepository
 
 Listener = Callable[[str, Any], None]
 
@@ -31,7 +39,7 @@ class UnknownSettingError(KeyError):
 
 
 class SettingsService:
-    def __init__(self, repository: SettingsRepository, reporter: ErrorReporter) -> None:
+    def __init__(self, repository: StoreSettingsRepository, reporter: ErrorReporter) -> None:
         self._repo = repository
         self._reporter = reporter
         self._values: dict[str, Any] = {}
@@ -203,6 +211,85 @@ class SettingsService:
     def reset_all(self) -> None:
         for definition in all_defs():
             self.set(definition.key, definition.default)
+
+    # Uebernahme aus der Datenbank -----------------------------------------------
+
+    #: Merkt im Abschnitt Meta, dass die alte Tabelle schon uebernommen ist.
+    LEGACY_FLAG = "legacy_settings_imported"
+
+    def import_legacy(self, values: dict[str, Any]) -> list[str]:
+        """Uebernimmt Werte aus der alten Tabelle settings, genau einmal.
+
+        Unbekannte oder ungueltige Werte werden uebergangen. Die
+        Konfigurationsversion bleibt die des Speichers. Geliefert werden die
+        uebernommenen Schluessel.
+        """
+        meta = getattr(self._repo, "meta", None)
+        if callable(meta) and meta(self.LEGACY_FLAG):
+            return []
+        imported: list[str] = []
+        for key, raw in values.items():
+            definition = SETTINGS.get(key)
+            if definition is None or key == "system.config_version":
+                continue
+            try:
+                coerced = definition.coerce(raw)
+            except (ValidationError, ValueError):
+                continue
+            with self._lock:
+                self._values[key] = coerced
+            self._repo.upsert(key, definition.serialize(coerced), definition.type)
+            imported.append(key)
+        set_meta = getattr(self._repo, "set_meta", None)
+        if callable(set_meta):
+            set_meta(self.LEGACY_FLAG, 1)
+        return imported
+
+    # Fensterzustand -------------------------------------------------------------
+
+    def window_state(self, name: str) -> bytes | None:
+        """Gespeicherter Zustand eines Fensters (Geometrie, Teiler), oder None."""
+        load = getattr(self._repo, "load_blob", None)
+        return load(name) if callable(load) else None
+
+    def set_window_state(self, name: str, data: bytes) -> None:
+        save = getattr(self._repo, "save_blob", None)
+        if callable(save):
+            save(name, bytes(data))
+
+    # Bootstrap ----------------------------------------------------------------
+
+    def storage_description(self) -> str:
+        """Wo die Einstellungen liegen, fuer die Anzeige im Konfigurationsdialog."""
+        store = getattr(self._repo, "store", None)
+        return store.describe() if store is not None else ""
+
+    def bootstrap_values(self) -> dict[str, Any]:
+        """Datenbankpfad, Cache- und Logordner, Logstufe - wie sie gespeichert sind."""
+        store = getattr(self._repo, "store", None)
+        if store is None:
+            return {}
+        values = store.read(SECTION_BOOTSTRAP)
+        return {name: values.get(name, "") for name in STORED_FIELDS if name != "version"}
+
+    def set_bootstrap_value(self, name: str, value: Any) -> None:
+        """Aendert einen Bootstrap-Wert. Wirkt erst nach einem Neustart.
+
+        Raises:
+            ValidationError: bei unbekanntem Namen, leerem Pfad oder falscher Logstufe.
+        """
+        if name not in STORED_FIELDS or name == "version":
+            raise ValidationError("Unbekannter Bootstrap-Wert: " + name)
+        text = str(value).strip()
+        if name == "log_level":
+            text = text.upper()
+            if text not in VALID_LEVELS:
+                raise ValidationError("Logstufe muss einer von " + ", ".join(VALID_LEVELS) + " sein")
+        elif not text:
+            raise ValidationError(name + " darf nicht leer sein")
+        store = getattr(self._repo, "store", None)
+        if store is not None:
+            store.write(SECTION_BOOTSTRAP, name, text)
 
     # Benachrichtigung ---------------------------------------------------------
 

@@ -13,8 +13,7 @@ import datetime
 
 from PyQt6.QtCore import Qt
 from PyQt6.QtWidgets import (
-    QDialog,
-    QDialogButtonBox,
+    QHBoxLayout,
     QHeaderView,
     QLabel,
     QTreeWidget,
@@ -23,16 +22,18 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
+from app.gui.common.controls import Button, Dialog, halo_scrollbars
 
-class ScanHistoryDialog(QDialog):
+
+class ScanHistoryDialog(Dialog):
     def __init__(self, index_service, watch_service, parent: QWidget | None = None) -> None:
-        super().__init__(parent)
+        super().__init__("Abgleichprotokoll", parent)
         self._index = index_service
         self._watch = watch_service
-        self.setWindowTitle("Abgleichprotokoll")
-        self.resize(860, 520)
+        self.resize(880, 560)
 
-        layout = QVBoxLayout(self)
+        layout = QVBoxLayout(self.body)
+        layout.setContentsMargins(0, 0, 0, 0)
         self._summary = QLabel()
         self._summary.setContentsMargins(4, 4, 4, 4)
         self._summary.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
@@ -45,18 +46,23 @@ class ScanHistoryDialog(QDialog):
         )
         self._tree.setRootIsDecorated(False)
         self._tree.setAlternatingRowColors(True)
+        halo_scrollbars(self._tree, horizontal=True)
         header = self._tree.header()
         header.setSectionResizeMode(0, QHeaderView.ResizeMode.ResizeToContents)
         layout.addWidget(self._tree, 1)
 
-        buttons = QDialogButtonBox()
-        refresh = buttons.addButton("Aktualisieren", QDialogButtonBox.ButtonRole.ActionRole)
-        probe = buttons.addButton("NAS jetzt pruefen", QDialogButtonBox.ButtonRole.ActionRole)
-        buttons.addButton(QDialogButtonBox.StandardButton.Close)
+        buttons = QHBoxLayout()
+        refresh = Button("Aktualisieren")
+        probe = Button("NAS jetzt pruefen")
+        close = Button("Schliessen")
         refresh.clicked.connect(self.reload)
         probe.clicked.connect(self._probe)
-        buttons.rejected.connect(self.reject)
-        layout.addWidget(buttons)
+        close.clicked.connect(self.reject)
+        buttons.addWidget(refresh)
+        buttons.addWidget(probe)
+        buttons.addStretch(1)
+        buttons.addWidget(close)
+        layout.addLayout(buttons)
 
         self.reload()
 

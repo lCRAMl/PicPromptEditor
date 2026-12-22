@@ -201,6 +201,11 @@ class Scanner:
                     details=str(exc),
                 )
             except OSError as exc:
+                if current != root and self._vanished(current, exc):
+                    # Gerade umbenannt oder geloescht; siehe _scan_folder.
+                    if current in found:
+                        found.remove(current)
+                    continue
                 if current == root:
                     root_readable = False
                 self._health.record_failure(current, exc)
@@ -248,6 +253,21 @@ class Scanner:
         try:
             entries = list(os.scandir(long_path(directory)))
         except OSError as exc:
+            if self._vanished(directory, exc):
+                # Zwischen dem Einsammeln und jetzt umbenannt oder geloescht -
+                # der Klassiker ist "Neuer Ordner", den der Explorer anlegt und
+                # der Benutzer gleich darauf umbenennt. Kein Fehler und erst
+                # recht kein NAS-Ausfall: der Elternordner antwortet ja. Der
+                # Ordner und sein Inhalt gelten als nicht mehr vorhanden, der
+                # neue Name kommt mit dem naechsten Abgleich.
+                self._mark_missing(folder_id, work, known_images, known_prompts)
+                self._folders.mark_absent([folder_id])
+                self._reporter.info(
+                    "filesystem.scanner",
+                    "Ordner nicht mehr vorhanden (umbenannt oder geloescht): " + directory,
+                    message_key="scanner:folder_vanished",
+                )
+                return ScanStats(folders_seen=1)
             self._health.record_failure(directory, exc)
             self._reporter.warning(
                 "filesystem.scanner",
@@ -395,6 +415,24 @@ class Scanner:
             )
         )
         return "changed" if previous is not None else "new"
+
+    @staticmethod
+    def _vanished(directory: str, exc: OSError) -> bool:
+        """Ob ein Ordner verschwunden ist, waehrend das NAS weiter antwortet.
+
+        WinError 2/3 (nicht gefunden) allein reicht nicht: ein weggefallenes
+        Netzlaufwerk meldet sich ebenfalls als "nicht gefunden". Entscheidend
+        ist, ob der Elternordner noch lesbar ist - dann fehlt nur dieser.
+        """
+        if not isinstance(exc, (FileNotFoundError, NotADirectoryError)):
+            return False
+        parent = os.path.dirname(os.path.normpath(directory))
+        if not parent or parent == os.path.normpath(directory):
+            return False
+        try:
+            return os.path.isdir(long_path(parent))
+        except OSError:
+            return False
 
     def _mark_missing(
         self,

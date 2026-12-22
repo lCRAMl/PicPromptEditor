@@ -135,7 +135,8 @@ def test_filesystem_access_is_confined() -> None:
     Die Ausnahmen sind alle vom Typ "wird gebraucht, bevor es eine Schicht gibt"
     oder "ist selbst ein Primitiv":
 
-      config/bootstrap.py   liest die Konfiguration, bevor die Datenbank offen ist
+      config/bootstrap.py   liest die alte bootstrap.json einmal ein (Uebernahme in die Registry)
+      config/store.py       die Konfigurationsdatei fuer Tests und Zweitinstanz (JsonFileStore)
       core/logging_setup.py oeffnet die Logdatei
       core/text.py          die gemeinsame Dekodierhilfe
       application.py        legt beim Start Verzeichnisse an
@@ -144,6 +145,7 @@ def test_filesystem_access_is_confined() -> None:
     allowed_dirs = {APP / "filesystem"}
     allowed_files = {
         APP / "config" / "bootstrap.py",
+        APP / "config" / "store.py",
         APP / "core" / "logging_setup.py",
         APP / "core" / "text.py",
         APP / "application.py",
@@ -244,9 +246,10 @@ class TestJederAbbruchIstErreichbar:
 #:
 #: Die Liste ist eine SCHULD, kein Ausnahmenverzeichnis. Wer eine Einstellung
 #: anschliesst, streicht sie hier. Wer eine neue hinzufuegt, ohne sie zu lesen,
-#: faellt auf. Drei davon sind baulich nicht erfuellbar - sie werden gebraucht,
-#: BEVOR die Datenbank offen ist, in der sie stehen; sie gehoeren in die
-#: bootstrap.json oder gestrichen.
+#: faellt auf. Seit die Einstellungen in der Registry liegen und VOR der
+#: Datenbank geladen werden, wirkt system.backup_on_migration; system.log_level
+#: ist gestrichen (die Logstufe ist ein Bootstrap-Wert). Diese Liste ist
+#: dieselbe wie app.config.schema.NOT_IN_DIALOG - der Dialog zeigt sie nicht.
 UNGELESENE_EINSTELLUNGEN = {
     "library.follow_subfolders",
     "index.hash_images",
@@ -260,9 +263,7 @@ UNGELESENE_EINSTELLUNGEN = {
     "analysis.evolution_auto_rebuild",
     "parsing.index_words",
     "ui.restore_session",
-    "system.log_level",                      # baulich nicht erfuellbar
     "system.debug_mode",
-    "system.backup_on_migration",            # baulich nicht erfuellbar
 }
 
 

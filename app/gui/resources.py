@@ -33,31 +33,14 @@ def asset_path(name: str) -> Path:
     return base_dir() / ASSET_DIR / name
 
 
-#: Was vorhanden sein muss, damit die Oberflaeche vollstaendig ist.
-#:
-#: Das Promptsymbol der Kacheln kommt seit der Umstellung auf das
-#: VS-Code-Aussehen aus dem mitgelieferten Iconset - beide Fassungen werden
-#: gebraucht, weil sich Hell- und Dunkelmodus verschiedener Dateien bedienen.
-#: Fehlt eine, zeichnet die Kachel ohne Symbol weiter; der Startbericht sagt
-#: dann aber, woran es liegt.
-#: Das Programmsymbol - Fenster, Taskleiste und .exe.
+#: Was vorhanden sein muss, damit die Oberflaeche vollstaendig ist: das
+#: Programmsymbol fuer Fenster, Taskleiste und .exe. Mehr Bilddateien gibt es
+#: nicht mehr - das Theme samt VS-Code-Iconset ist entfallen, die Bedienelemente
+#: aus QtControlsPyRS zeichnen sich selbst, und das Promptsymbol der Kacheln
+#: zeichnet der Delegate.
 APP_ICON = "PPEicon.ico"
 
-_ICONS = "themes/theme-defaults/fileicons/images/"
-_ARROWS = "icons/arrow-"
-REQUIRED = (
-    APP_ICON,
-    _ICONS + "document-dark.svg",
-    _ICONS + "document-light.svg",
-    # Die Pfeilspitzen der Zahlenfelder, Auswahlfelder und Rollbalken. Fehlen
-    # sie, zeichnet Qt an ihrer Stelle nichts - und die Ursache waere ohne
-    # diesen Eintrag nicht zu erraten, weil das Bedienelement sonst normal
-    # aussieht.
-) + tuple(
-    _ARROWS + richtung + "-" + schema + ".svg"
-    for richtung in ("up", "down", "left", "right")
-    for schema in ("dark", "light")
-)
+REQUIRED = (APP_ICON,)
 
 
 def missing_assets() -> list[str]:

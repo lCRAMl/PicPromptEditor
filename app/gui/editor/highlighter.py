@@ -24,7 +24,7 @@ from dataclasses import dataclass
 
 from PyQt6.QtGui import QColor, QSyntaxHighlighter, QTextCharFormat, QTextDocument
 
-from app.gui.theme import Palette
+from app.gui.colors import Palette
 
 
 @dataclass(frozen=True, slots=True)

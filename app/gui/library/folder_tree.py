@@ -1,4 +1,10 @@
-"""Ordnerbaum.
+"""Ordnerbaum links im Bibliothekstab.
+
+Gebaut auf `HaloFolderList` aus QtControlsPyRS: dieselbe Flaeche, dieselbe
+gleitende Markierung und dasselbe weiche Rollen wie die aufgeklappte Liste
+eines HaloDropdown, nur fest im Fenster und mit Unterordnern; daneben die
+HaloScrollBar. Er belegt die ganze linke Seite des Tabs, von der Tableiste
+bis unten.
 
 Der Baum wird ausschliesslich aus der Tabelle folders aufgebaut. Er fasst kein
 Verzeichnis an - Spezifikation 02 verbietet der Oberflaeche jeden Dateizugriff,
@@ -6,21 +12,20 @@ und auf einem nicht erreichbaren NAS wuerde jedes Aufklappen blockieren.
 
 Die Ordnerliste kommt flach und nach Tiefe sortiert aus dem Service. Weil Eltern
 dadurch immer vor ihren Kindern stehen, genuegt ein einziger Durchlauf zum
-Aufbau der Hierarchie.
+Aufbau der Hierarchie. Aufgeklappte Ordner und die Auswahl ueberstehen den
+Neuaufbau nach einem Abgleich (HaloFolderList merkt sie sich je Schluessel).
 """
 
 from __future__ import annotations
 
-from PyQt6.QtCore import QModelIndex, QPoint, Qt, pyqtSignal
-from PyQt6.QtGui import QStandardItem, QStandardItemModel
-from PyQt6.QtWidgets import QMenu, QTreeView, QWidget
+from PyQt6.QtCore import QPoint, pyqtSignal
+from PyQt6.QtWidgets import QMenu, QWidget
 
 from app.dto.models import FolderNode
+from app.gui.common.controls import FolderList
 
-FOLDER_ROLE = int(Qt.ItemDataRole.UserRole) + 1
 
-
-class FolderTree(QTreeView):
+class FolderTree(FolderList):
     """folder_selected(FolderNode, mit_unterordnern), context_action(str, FolderNode)"""
 
     folder_selected = pyqtSignal(object, bool)
@@ -28,54 +33,48 @@ class FolderTree(QTreeView):
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
-        self._model = QStandardItemModel(self)
-        self._model.setHorizontalHeaderLabels(["Ordner"])
-        self.setModel(self._model)
-
-        self.setHeaderHidden(True)
-        self.setUniformRowHeights(True)
-        self.setExpandsOnDoubleClick(True)
-        self.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
-        self.customContextMenuRequested.connect(self._show_menu)
-        self.clicked.connect(self._on_clicked)
-
         self._show_counts = True
-        self._items: dict[int, QStandardItem] = {}
+        self._folders: list[FolderNode] = []
+        self.setPlaceholderText(
+            "Noch kein Bibliotheksordner.\nDatei > Bibliotheksordner hinzufuegen"
+        )
+        self.item_selected.connect(self._on_selected)
+        self.context_menu_requested.connect(self._show_menu)
 
     # Aufbau -------------------------------------------------------------------
 
     def set_show_counts(self, enabled: bool) -> None:
+        if enabled == self._show_counts:
+            return
         self._show_counts = enabled
+        for node in self._folders:
+            if self.has(node.id):
+                self.set_text(node.id, node.name, self._detail(node))
 
     def set_folders(self, folders: list[FolderNode]) -> None:
-        """Baut den Baum neu auf und stellt die Aufklappzustaende wieder her."""
-        expanded = self._expanded_ids()
-        selected = self.current_folder()
-
-        self._model.removeRows(0, self._model.rowCount())
-        self._items.clear()
-
+        """Baut den Baum neu auf; Aufklappzustand und Auswahl bleiben."""
+        first_build = self.count() == 0 and not self.expanded_keys()
+        self.clear()
+        self._folders = list(folders)
         for node in folders:  # nach Tiefe sortiert: Eltern kommen zuerst
-            item = QStandardItem(self._label(node))
-            item.setEditable(False)
-            item.setData(node, FOLDER_ROLE)
-            item.setToolTip(self._tooltip(node))
-            self._items[node.id] = item
+            parent = node.parent_id if node.parent_id and self.has(node.parent_id) else None
+            self.add_item(
+                node.id,
+                node.name,
+                parent=parent,
+                detail=self._detail(node),
+                tooltip=self._tooltip(node),
+                data=node,
+            )
+        # Beim allerersten Aufbau die Wurzeln aufklappen, damit der Baum nicht
+        # nur aus einer einzigen Zeile besteht.
+        if first_build:
+            for node in folders:
+                if node.parent_id is None or not self.has(node.parent_id):
+                    self.set_expanded(node.id, True, animated=False)
 
-            parent_item = self._items.get(node.parent_id) if node.parent_id else None
-            if parent_item is not None:
-                parent_item.appendRow(item)
-            else:
-                self._model.appendRow(item)
-
-        self._restore_expanded(expanded)
-        if selected is not None:
-            self.select_folder(selected.id)
-        elif self._model.rowCount():
-            self.expand(self._model.index(0, 0))
-
-    def _label(self, node: FolderNode) -> str:
-        """Name und in Klammern die Bilder im Unterordner "ai".
+    def _detail(self, node: FolderNode) -> str:
+        """Die Zahl rechts: Bilder im Unterordner "ai".
 
         In dieser Bibliothek liegen die Bild-Prompt-Paare fast ausnahmslos in
         einem Unterordner "ai" (99,6 Prozent aller Prompts); die Zahl des
@@ -84,11 +83,14 @@ class FolderTree(QTreeView):
         den ai-Ordnern selbst nichts.
         """
         if not self._show_counts:
-            return node.name
+            return ""
         anzahl = node.ai_image_count or node.image_count
-        if not anzahl:
-            return node.name
-        return node.name + "  (" + str(anzahl) + ")"
+        return str(anzahl) if anzahl else ""
+
+    def _label(self, node: FolderNode) -> str:
+        """Name und Zahl so, wie sie zusammen gelesen werden - fuer Tests und Tooltips."""
+        detail = self._detail(node)
+        return node.name + ("  (" + detail + ")" if detail else "")
 
     @staticmethod
     def _tooltip(node: FolderNode) -> str:
@@ -107,55 +109,26 @@ class FolderTree(QTreeView):
     # Zustand ------------------------------------------------------------------
 
     def current_folder(self) -> FolderNode | None:
-        index = self.currentIndex()
-        return index.data(FOLDER_ROLE) if index.isValid() else None
+        return self.current_data()
 
     def select_folder(self, folder_id: int) -> bool:
-        item = self._items.get(folder_id)
-        if item is None:
-            return False
-        index = item.index()
-        self.setCurrentIndex(index)
-        self.scrollTo(index)
-        return True
-
-    def _expanded_ids(self) -> set[int]:
-        found: set[int] = set()
-        for folder_id, item in self._items.items():
-            if self.isExpanded(item.index()):
-                found.add(folder_id)
-        return found
-
-    def _restore_expanded(self, folder_ids: set[int]) -> None:
-        for folder_id in folder_ids:
-            item = self._items.get(folder_id)
-            if item is not None:
-                self.setExpanded(item.index(), True)
+        return self.set_current(folder_id)
 
     # Ereignisse ---------------------------------------------------------------
 
-    def _on_clicked(self, index: QModelIndex) -> None:
-        node = index.data(FOLDER_ROLE)
+    def _on_selected(self, node: FolderNode | None) -> None:
         if node is not None:
             self.folder_selected.emit(node, False)
 
-    def _show_menu(self, position: QPoint) -> None:
-        index = self.indexAt(position)
-        node = index.data(FOLDER_ROLE) if index.isValid() else None
+    def _show_menu(self, node: FolderNode | None, position: QPoint) -> None:
         if node is None:
             return
-
-        # Kein "Ordner analysieren" mehr. Der Eintrag stand hier seit M1
-        # dauerhaft ausgegraut mit dem Vermerk "ab M4" - M4 kam, und die
-        # Analyse laeuft ueber die ganze Bibliothek statt ueber einen Ordner,
-        # weil eine Promptfamilie quer durch die Ordner geht. Ein Menuepunkt,
-        # der nie anklickbar wird, ist ein Versprechen, das niemand einloest.
         menu = QMenu(self)
         entries = [
             ("open", "Inhalt anzeigen"),
             ("open_tab", "In neuem Tab oeffnen"),
             (None, None),
-            ("rescan", "Diesen Ordner neu einlesen"),
+            ("rescan", "Bibliothek neu einlesen"),
             ("reveal", "Im Explorer oeffnen"),
         ]
         for action_id, label in entries:
@@ -165,11 +138,12 @@ class FolderTree(QTreeView):
             action = menu.addAction(label)
             action.setData(action_id)
 
-        chosen = menu.exec(self.viewport().mapToGlobal(position))
+        chosen = menu.exec(position)
         if chosen is None:
             return
         action_id = str(chosen.data())
         if action_id == "open":
+            self.set_current(node.id, scroll=False)
             self.folder_selected.emit(node, False)
         else:
             self.context_action.emit(action_id, node)

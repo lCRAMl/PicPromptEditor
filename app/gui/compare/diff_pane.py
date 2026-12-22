@@ -35,7 +35,8 @@ from PyQt6.QtWidgets import QMenu, QTextEdit, QWidget
 
 from app.analysis.textdiff import ComparisonResult, DiffStatus
 from app.gui.compare.diff_highlighter import DiffHighlighter
-from app.gui.theme import Palette
+from app.gui.colors import Palette
+from app.gui.common.controls import halo_scrollbars
 
 #: Seiten der Ansicht. Als Zeichenkette, weil sie unveraendert in Aktionen und
 #: Signalen weitergereicht wird.
@@ -89,6 +90,7 @@ class DiffPane(QTextEdit):
 
         self.highlighter = DiffHighlighter(self.document(), palette, side)
 
+        halo_scrollbars(self, horizontal=True)
         self.setReadOnly(True)
         self.setLineWrapMode(QTextEdit.LineWrapMode.WidgetWidth)
         self.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)

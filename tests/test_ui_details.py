@@ -7,7 +7,7 @@ import pytest
 from app.dto.models import FolderNode, ImageItem
 from app.gui.editor.highlighter import SegmentHighlighter, SegmentSpan
 from app.gui.main_window import _folder_label
-from app.gui.theme import _DARK, _LIGHT
+from app.gui.colors import DARK, LIGHT
 
 
 def folder(path: str, name: str) -> FolderNode:
@@ -49,7 +49,7 @@ class TestKopfzeile:
         application.build_services()
         from app.gui.common.preview import PreviewController
 
-        vorschau = PreviewController(application, 10, palette=_LIGHT)
+        vorschau = PreviewController(application, 10, palette=LIGHT)
         vorschau._item = ImageItem(
             id=1, folder_id=1, filename="bild.png", stem="bild",
             full_path="Z:/x/bild.png", thumbnail_key="k", thumbnail_state="ready",
@@ -67,7 +67,7 @@ class TestKopfzeile:
         application.build_services()
         from app.gui.common.preview import PreviewController
 
-        vorschau = PreviewController(application, 10, palette=_LIGHT)
+        vorschau = PreviewController(application, 10, palette=LIGHT)
         vorschau._item = ImageItem(
             id=1, folder_id=1, filename="bild.png", stem="bild",
             full_path="Z:/x/bild.png", thumbnail_key="k", thumbnail_state="ready",
@@ -87,7 +87,7 @@ class TestAenderungsfarbe:
         from PyQt6.QtGui import QTextDocument
 
         dokument = QTextDocument()
-        highlighter = SegmentHighlighter(dokument, _LIGHT, min_idf=1.5)
+        highlighter = SegmentHighlighter(dokument, LIGHT, min_idf=1.5)
         yield highlighter
         del highlighter, dokument
 
@@ -95,27 +95,27 @@ class TestAenderungsfarbe:
         hl.set_change_tokens(added=[7], changed=[])
         span = SegmentSpan(0, 10, idf=0.1, doc_count=99, negative=False,
                            kind="segment", token_id=7)
-        assert hl._format_for(span).background().color() == _LIGHT.diff_added
+        assert hl._format_for(span).background().color() == LIGHT.diff_added
 
     def test_geaendertes_segment_eigene_farbe(self, hl) -> None:
         hl.set_change_tokens(added=[], changed=[9])
         span = SegmentSpan(0, 10, idf=0.1, doc_count=99, negative=False,
                            kind="segment", token_id=9)
-        assert hl._format_for(span).background().color() == _LIGHT.diff_changed
+        assert hl._format_for(span).background().color() == LIGHT.diff_changed
 
     def test_aenderung_geht_vor_haeufigkeit(self, hl) -> None:
         """Wer einen Baum ansieht, will Neues sehen, nicht Seltenes."""
         hl.set_change_tokens(added=[7], changed=[])
         selten = SegmentSpan(0, 10, idf=9.0, doc_count=1, negative=False,
                              kind="segment", token_id=7)
-        assert hl._format_for(selten).background().color() == _LIGHT.diff_added
+        assert hl._format_for(selten).background().color() == LIGHT.diff_added
 
     def test_ohne_aenderung_gilt_die_haeufigkeit(self, hl) -> None:
         hl.set_change_tokens(added=[7], changed=[])
         anderes = SegmentSpan(0, 10, idf=9.0, doc_count=1, negative=False,
                               kind="segment", token_id=42)
         assert anderes.token_id not in hl._added
-        assert hl._format_for(anderes).background().color() == _LIGHT.segment_rare
+        assert hl._format_for(anderes).background().color() == LIGHT.segment_rare
 
 
 class TestDurchreichung:
@@ -130,7 +130,7 @@ class TestDurchreichung:
     def test_editor_reicht_an_den_highlighter_weiter(self, qapp) -> None:
         from app.gui.editor.prompt_editor import PromptEditor
 
-        editor = PromptEditor(10, _LIGHT)
+        editor = PromptEditor(10, LIGHT)
         editor.set_change_tokens([3, 4], [(1, 2)])
         assert editor.highlighter._added == frozenset({3, 4})
 
@@ -138,7 +138,7 @@ class TestDurchreichung:
         application.build_services()
         from app.gui.common.preview import PreviewController
 
-        vorschau = PreviewController(application, 10, palette=_LIGHT)
+        vorschau = PreviewController(application, 10, palette=LIGHT)
         vorschau.set_change_tokens([7], [9])
         assert vorschau.editor.highlighter._added == frozenset({7})
         assert vorschau.editor.highlighter._changed == frozenset({9})
@@ -147,7 +147,7 @@ class TestDurchreichung:
         application.build_services()
         from app.gui.common.preview import PreviewController
 
-        vorschau = PreviewController(application, 10, palette=_LIGHT)
+        vorschau = PreviewController(application, 10, palette=LIGHT)
         vorschau.set_change_tokens([7], [])
         assert vorschau.legend._added.isVisible() or not vorschau.legend.isVisible()
         vorschau.set_change_tokens([], [])
@@ -171,7 +171,7 @@ class TestDurchreichung:
         application.build_services()
         from app.gui.common.preview import PreviewController
 
-        vorschau = PreviewController(application, 10, palette=_LIGHT)
+        vorschau = PreviewController(application, 10, palette=LIGHT)
         # Erst ein Knoten mit Aenderung, dann einer ohne - wie beim Klicken.
         vorschau.set_change_tokens([4], [])
         assert vorschau.editor.highlighter._added == frozenset({4})
@@ -198,7 +198,7 @@ class TestFarbwechsel:
         )
 
     def test_beide_schemata_haben_diff_farben(self) -> None:
-        for palette in (_LIGHT, _DARK):
+        for palette in (LIGHT, DARK):
             assert palette.diff_added != palette.segment_rare
             assert palette.diff_changed != palette.segment_common
 
@@ -279,7 +279,7 @@ class TestStatusleistenAnordnung:
         from app.gui.status.status_bar import StatusBar
 
         fenster = QMainWindow()
-        leiste = StatusBar(_LIGHT)
+        leiste = StatusBar(LIGHT)
         fenster.setStatusBar(leiste)
         fenster.resize(1500, 300)
         fenster.show()
@@ -332,8 +332,8 @@ class TestVergleichsmarkierung:
         bild = QImage(120, 120, QImage.Format.Format_ARGB32)
         bild.fill(0xFFFFFFFF)
         maler = QPainter(bild)
-        ThumbnailDelegate(_LIGHT, 120)._paint_marker(
-            maler, QRect(0, 0, 120, 120), _LIGHT, 0
+        ThumbnailDelegate(LIGHT, 120)._paint_marker(
+            maler, QRect(0, 0, 120, 120), LIGHT, 0
         )
         maler.end()
 

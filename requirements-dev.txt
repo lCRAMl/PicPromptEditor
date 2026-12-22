@@ -1,9 +1,15 @@
+# Fuer Tests und Bau, zusaetzlich zu requirements.txt
 -r requirements.txt
 pytest>=8.0
 
-# pytest-qt wird NICHT als qtbot-Fixture benutzt - kein einziger Test ruft es.
-# Es steht hier, weil es in dieser Installation vorhanden ist und sich seine
-# Qt-Bindung sonst selbst aussucht; tests/conftest.py legt sie ueber
-# PYTEST_QT_API fest. Die GUI-Tests bauen ihre Widgets selbst und laufen
-# ueber die Offscreen-Plattform von Qt.
+# pytest-qt wird nur von wenigen Tests als qtbot-Fixture benutzt. Es steht
+# hier auch, weil es sich seine Qt-Bindung sonst selbst aussucht;
+# tests/conftest.py legt sie ueber PYTEST_QT_API fest. Die meisten GUI-Tests
+# bauen ihre Widgets selbst und laufen ueber die Offscreen-Plattform von Qt.
 pytest-qt>=4.4
+
+# AUTOBUILD.py
+pyinstaller>=6.22
+pywin32>=311          # Startmenue-Verknuepfung
+# Splash-Text ins Video rechnen (qt_splash.bake) - nur beim Bau, nicht in der .exe
+opencv-python>=4.8

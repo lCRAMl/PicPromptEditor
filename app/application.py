@@ -2,14 +2,18 @@
 
 Startsequenz (Reihenfolge ist bindend):
 
-  1. Bootstrap-Konfiguration laden (Datenbankpfad, Cachepfad, Logging-Ziel)
+  1. Bootstrap-Konfiguration laden (Datenbankpfad, Cachepfad, Logging-Ziel) -
+     aus der Registry, HKEY_CURRENT_USER\\Software\\PicPromptEditor
   2. Logging einrichten und Exception-Hooks installieren
   3. ErrorReporter mit LoggingSink aufsetzen
-  4. Datenbank oeffnen und pruefen (Spezifikation 08: Existenz, Lesbarkeit, Konsistenz)
-  5. Migrationen anwenden
-  6. DbWriter starten
-  7. Repositories anlegen, DatabaseSink am Reporter anmelden
-  8. SettingsService laden (ergaenzt fehlende Werte, repariert ungueltige)
+  4. SettingsService laden (ergaenzt fehlende Werte, repariert ungueltige).
+     Seit die Einstellungen in der Registry liegen, geht das vor der Datenbank.
+  5. Datenbank oeffnen und pruefen (Spezifikation 08: Existenz, Lesbarkeit, Konsistenz);
+     eine Datenbank aus einer frueheren Fassung gibt ihre Tabelle settings
+     einmal an die Registry ab
+  6. Migrationen anwenden
+  7. DbWriter starten
+  8. Repositories anlegen, DatabaseSink am Reporter anmelden
 
 Erst danach duerfen Jobs, Services und GUI entstehen. Schlaegt Schritt 4 oder 5
 fehl, liefert startup() ein Ergebnis mit recovery_required=True, damit die
@@ -26,6 +30,8 @@ from pathlib import Path
 from app import APP_NAME, __version__
 from app.config.bootstrap import BootstrapConfig, load_bootstrap
 from app.config.settings_service import SettingsService
+from app.config.settings_store import StoreSettingsRepository
+from app.config.store import ConfigStore, open_store
 from app.core.errors import ErrorReporter, Severity
 from app.core.logging_setup import LoggingSink, install_excepthooks, setup_logging
 from app.core.paths import ensure_dir
@@ -43,7 +49,7 @@ from app.repositories.folder_repo import FolderRepository
 from app.repositories.image_repo import ImageRepository
 from app.repositories.prompt_repo import PromptRepository
 from app.repositories.scan_repo import ScanRepository
-from app.repositories.settings_repo import SettingsRepository
+from app.repositories.settings_repo import read_legacy_settings
 from app.repositories.stats_repo import StatsRepository
 from app.repositories.cluster_repo import ClusterRepository
 from app.repositories.evolution_repo import EvolutionRepository
@@ -64,8 +70,23 @@ class StartupResult:
 class Application:
     """Haelt die langlebigen Komponenten und ihren Lebenszyklus."""
 
-    def __init__(self, bootstrap_file: str | Path | None = None) -> None:
+    #: Wie lange das Beenden auf den Datenbank-Schreibfaden wartet, solange er
+    #: noch vorankommt (Gesamtdauer) und ohne jeden Fortschritt (Stillstand).
+    SHUTDOWN_MAX_WAIT_S = 120.0
+    SHUTDOWN_IDLE_S = 15.0
+
+    def __init__(
+        self,
+        bootstrap_file: str | Path | None = None,
+        *,
+        config_store: ConfigStore | None = None,
+    ) -> None:
+        """`config_store` oder `bootstrap_file` (eine JSON-Datei statt der
+        Registry, fuer Tests und eine Zweitinstanz). Ohne beides: die Registry."""
         self.bootstrap_file = bootstrap_file
+        self.store: ConfigStore = open_store(
+            config_store if config_store is not None else bootstrap_file
+        )
         self.config: BootstrapConfig | None = None
         self.reporter = ErrorReporter()
         self.database: Database | None = None
@@ -107,7 +128,7 @@ class Application:
         notes: list[str] = []
 
         # 1 + 2 -----------------------------------------------------------------
-        self.config, boot_notes = load_bootstrap(self.bootstrap_file)
+        self.config, boot_notes = load_bootstrap(self.store)
         notes.extend(boot_notes)
         self.log_file = setup_logging(self.config.log_dir, self.config.log_level)
         self.reporter.add_sink(LoggingSink())
@@ -120,6 +141,10 @@ class Application:
         ensure_dir(self.config.thumbnail_cache_dir)
 
         # 4 --------------------------------------------------------------------
+        self.settings = SettingsService(StoreSettingsRepository(self.store), self.reporter)
+        self.settings.load()
+
+        # 5 --------------------------------------------------------------------
         db_path = Path(self.config.db_path)
         existed = db_path.exists()
         self.database = Database(db_path, self.reporter)
@@ -138,12 +163,25 @@ class Application:
                     duration=time.perf_counter() - began,
                     message="Datenbank beschaedigt: " + detail,
                 )
+            # Eine Datenbank aus einer frueheren Fassung: ihre Einstellungen
+            # wandern einmal in die Registry, bevor Migration 3 die Tabelle
+            # entfernt.
+            uebernommen = self.settings.import_legacy(read_legacy_settings(self.database))
+            if uebernommen:
+                notes.append(
+                    str(len(uebernommen)) + " Einstellungen aus der Datenbank in "
+                    + self.store.describe() + " uebernommen"
+                )
         else:
             notes.append("Neue Datenbank wird angelegt: " + str(db_path))
 
-        # 5 --------------------------------------------------------------------
+        # 6 --------------------------------------------------------------------
         try:
-            applied = apply_migrations(self.database, self.reporter)
+            applied = apply_migrations(
+                self.database,
+                self.reporter,
+                backup=self.settings.get_bool("system.backup_on_migration"),
+            )
         except MigrationError as exc:
             return StartupResult(
                 ok=False,
@@ -156,19 +194,13 @@ class Application:
         if migration_names:
             notes.append("Migrationen angewandt: " + ", ".join(migration_names))
 
-        # 6 + 7 ----------------------------------------------------------------
+        # 7 + 8 ----------------------------------------------------------------
         self.writer = DbWriter(self.database, self.reporter)
         self.writer.start()
 
         self.errors = ErrorRepository(self.database, self.writer)
         self.stats = StatsRepository(self.database, self.writer)
         self.reporter.add_sink(DatabaseSink(self.errors, min_severity=Severity.WARNING))
-
-        # 8 --------------------------------------------------------------------
-        self.settings = SettingsService(
-            SettingsRepository(self.database, self.writer), self.reporter
-        )
-        self.settings.load()
 
         if self.config.first_run:
             notes.append("Erststart: Standardeinstellungen angelegt")
@@ -317,6 +349,7 @@ class Application:
             "app": APP_NAME + " " + __version__,
             "started": self._started,
         }
+        report["config_store"] = self.store.describe()
         if self.config is not None:
             report["db_path"] = self.config.db_path
             report["thumbnail_cache_dir"] = self.config.thumbnail_cache_dir
@@ -338,6 +371,40 @@ class Application:
 
     # Ende ---------------------------------------------------------------------
 
+    def _drain_writer(self) -> None:
+        """Wartet beim Beenden auf ausstehende Schreibvorgaenge.
+
+        Frueher hiess das `flush(timeout=15)`, und genau das schlug im Betrieb
+        mit `TimeoutError` fehl: steckt der Schreibfaden in einem grossen
+        Vorgang - das Ersetzen aller Familien nach einer Analyse schreibt
+        hunderttausend Zeilen in einem Zug -, dauert er laenger als jede feste
+        Frist, obwohl nichts haengt. Gewartet wird deshalb wie ueberall sonst
+        ueber `await_result`: solange der Schreiber vorankommt, bis zu
+        SHUTDOWN_MAX_WAIT_S. Gibt er trotzdem nicht frei, ist das eine
+        Warnung und kein Fehler mit Traceback - verloren gehen nur abgeleitete
+        Daten (Analyse, Abgleich), die der naechste Lauf wieder herstellt.
+        """
+        from concurrent.futures import TimeoutError as FutureTimeout
+
+        writer = self.writer
+        if writer is None:
+            return
+        try:
+            writer.await_result(
+                writer.submit(lambda _conn: None, label="shutdown.flush"),
+                idle_timeout=self.SHUTDOWN_IDLE_S,
+                max_wait=self.SHUTDOWN_MAX_WAIT_S,
+            )
+        except FutureTimeout:
+            self.reporter.warning(
+                "app.shutdown",
+                "Beim Beenden waren noch " + str(writer.pending)
+                + " Schreibvorgaenge offen; der naechste Abgleich holt sie nach",
+                message_key="app:flush_incomplete",
+            )
+        except Exception as exc:  # noqa: BLE001 - das Beenden darf nicht scheitern
+            self.reporter.exception(exc, source="app.shutdown", message_key="app:flush")
+
     def shutdown(self) -> None:
         """Reihenfolge umgekehrt zum Start: erst Jobs stoppen, dann Schreibvorgaenge
         leeren, dann schliessen. Ein noch laufender Job wuerde sonst auf eine
@@ -352,10 +419,7 @@ class Application:
             self.jobs.shutdown()
             self.jobs = None
         if self.writer is not None:
-            try:
-                self.writer.flush(timeout=15.0)
-            except Exception as exc:
-                self.reporter.exception(exc, source="app.shutdown", message_key="app:flush")
+            self._drain_writer()
             self.writer.stop()
             self.writer = None
         if self.database is not None:

@@ -982,47 +982,91 @@ statt sie zu verwerfen — `08_` verlangt beides.
 
 ## 10. Konfiguration
 
-Zweistufig, weil `11_` sonst zirkulär wäre: Datenbankpfad, Cachepfad und
-Logging-Ziel werden gebraucht, *bevor* die Datenbank offen ist.
+Seit M11 liegt die gesamte Konfiguration in der **Windows-Registry**
+(Abweichung Nr. 40), in vier Abschnitten:
 
 ```
-%LOCALAPPDATA%\PicPromptEditor\bootstrap.json   db_path, thumbnail_cache_dir,
-                                                log_dir, log_level, version
-library.db → Tabelle settings                   die übrigen 69 Einstellungen
+HKEY_CURRENT_USER\Software\PicPromptEditor
+    Bootstrap   db_path, thumbnail_cache_dir, log_dir, log_level, version
+    Settings    alle Einstellungen des Schemas, je eine Zeichenkette
+    Window      Fenstergeometrie und Teilerstellungen (REG_BINARY)
+    Meta        Buchfuehrung (etwa: alte Tabelle settings uebernommen)
 ```
 
-Der Zugriff läuft wie gefordert ausschließlich über `SettingsService`.
+`app/config/store.py` kapselt den Zugriff hinter einer schmalen Schnittstelle
+(`read`, `write`, `write_many`, `delete`, `delete_section`) mit drei
+Speichern: `RegistryStore` fuer den Betrieb, `JsonFileStore` fuer Tests und
+eine Zweitinstanz (`python -m app --config PFAD`, liest auch das alte flache
+Format der `bootstrap.json`) und `MemoryStore`. `StoreSettingsRepository`
+(`app/config/settings_store.py`) bietet dem `SettingsService` dieselbe
+Schnittstelle wie frueher das Repository auf der Tabelle `settings`.
+
+Zwei Folgen, die den Aufbau vereinfachen: Der Zirkel aus `11_` entfaellt - die
+Registry ist da, bevor eine Datei geoeffnet ist; der `SettingsService` laedt
+deshalb VOR der Datenbank, und `system.backup_on_migration` wirkt. Und ein
+Schreibvorgang wartet nicht mehr hinter einer langen Analyse im
+Datenbank-Schreibfaden (frueher die Ursache fuer `TimeoutError` beim Klick auf
+OK im Einstellungsdialog, Abweichung Nr. 38).
+
+**Uebernahme.** Findet der Start in der Registry nichts, liest er die alte
+`bootstrap.json` einmal ein und benennt sie in `bootstrap.json.migrated` um.
+Traegt die Datenbank noch die Tabelle `settings`, werden deren Werte vor
+Migration 3 uebernommen (`SettingsService.import_legacy`, genau einmal, im
+Abschnitt `Meta` vermerkt); Migration 3 entfernt die Tabelle danach.
+
+Der Zugriff laeuft wie gefordert ausschliesslich ueber `SettingsService` - auch
+fuer den Fensterzustand (`window_state`) und die Bootstrap-Werte
+(`bootstrap_values`, `set_bootstrap_value`).
 
 `app/config/schema.py` ist die einzige Stelle, an der ein Parameter definiert
-wird: Schlüssel, Typ, Standardwert, Gruppe, Beschreibung, Validator,
-`requires_restart`. Beim Start werden fehlende Einträge ergänzt und ungültige auf
-den Standardwert zurückgesetzt und protokolliert. Werte liegen danach typisiert
+wird: Schluessel, Typ, Standardwert, Gruppe, Beschreibung, Validator,
+`requires_restart`. Beim Start werden fehlende Eintraege ergaenzt und ungueltige auf
+den Standardwert zurueckgesetzt und protokolliert. Werte liegen danach typisiert
 im Speicher — `get()` ist ein Dictionary-Zugriff und aus dem GUI-Thread
-unbedenklich.
+unbedenklich. `NOT_IN_DIALOG` nennt, was der Dialog nicht zeigt: die
+Einstellungen ohne Wirkung (die Schuldliste in `tests/test_architecture.py`)
+und die Konfigurationsversion.
 
-Änderungsbenachrichtigung über Callbacks statt Qt-Signale, damit auch Jobs und
-Analysecode ohne `QApplication` zuhören können. Ein defekter Zuhörer darf `set()`
+Aenderungsbenachrichtigung ueber Callbacks statt Qt-Signale, damit auch Jobs und
+Analysecode ohne `QApplication` zuhoeren koennen. Ein defekter Zuhoerer darf `set()`
 nicht scheitern lassen.
 
-Eine unlesbare `bootstrap.json` wird beiseitegelegt und durch Standardwerte
-ersetzt — ohne sie könnte die Anwendung nicht einmal starten, um den Fehler
-anzuzeigen.
+Eine unlesbare Konfigurationsdatei (`JsonFileStore`) wird beiseitegelegt und
+durch Standardwerte ersetzt — ohne sie koennte die Anwendung nicht einmal
+starten, um den Fehler anzuzeigen.
 
 ---
 
 ## 11. Oberfläche
 
-Layout wie in `01_` vorgegeben; festes, nicht schließbares Tab `[Bibliothek]`:
+Seit M11 aus den Bedienelementen von QtControlsPyRS gebaut (Abweichung
+Nr. 41). Drei feste Tabs - `[Bibliothek]`, `[Neueste Prompt-Paare]`,
+`[Neueste Vorlagen]` -, dahinter schliessbare fuer Detail, Vergleich,
+Suchergebnisse, Analysen und Evolution. Der Bibliothekstab (Abweichung Nr. 42):
 
 ```
-┌────────────┬──────────────────────┬─────────────┐
-│ Ordnerbaum │    Prompt Editor     │ Bildansicht │
-├────────────┴──────────────────────┴─────────────┤
-│              Thumbnail Explorer                 │
-└─────────────────────────────────────────────────┘
+┌────────────┬──────────────────────────────────────────┐
+│            │  Volltextsuche in den Prompts            │
+│ Ordnerbaum ├──────────────────────┬───────────────────┤
+│ (ganze     │  Sortierung          │  Bildansicht      │
+│  Hoehe)    │  Thumbnail Explorer  ├───────────────────┤
+│            │                      │  Prompt Editor    │
+└────────────┴──────────────────────┴───────────────────┘
 ```
 
-Weitere Tabs für Vergleich, Suchergebnisse, Analysen und Evolution.
+Die Ergebnistabs (auch die beiden festen) haben denselben rechten Teil ohne
+Ordnerbaum und ohne Suche. Ein Doppelklick auf eine Kachel oeffnet den
+Detailtab.
+
+**Bausteine aus QtControlsPyRS**, auf das Programm eingestellt in
+`app/gui/common/controls.py`: `HaloTabWidget` (fuer dieses Programm um
+selbst gezeichnete Schliesskreuze erweitert), `HaloFolderList` (der
+Ordnerbaum: die aufgeklappte HaloDropdown-Liste, fest im Fenster und mit
+Unterordnern; fuer dieses Programm neu), `HaloLineEdit`, `HaloDropdown`,
+`HaloButton`, `HaloCheckBox`, `HaloSpinBox`, `HaloScrollBar` (im Kachelraster,
+im Editor, in Bild- und Vergleichsansicht), `HaloDialog`/`HaloMessageBox` und
+die aufklappende Meldungszeile `StatusBar`. Sie zeichnen sich selbst und lesen
+die QPalette; ein Stylesheet gibt es nicht mehr.
 
 **Thumbnail Explorer.** `QListView` im IconMode ist ohne Zutun nicht ausreichend
 virtualisiert. Nötig sind `setUniformItemSizes(True)`,
@@ -1057,8 +1101,17 @@ Weiß für „identisch" ist im dunklen Modus falsch. Stattdessen: „identisch"
 keine Hervorhebung, und die drei Diff-Farben als semantische Tokens mit heller
 und dunkler Variante.
 
-**Theme.** Qt 6.11 liefert `QStyleHints.colorScheme()` und `colorSchemeChanged`;
-damit ist die automatische Übernahme des Windows-Modus sauber lösbar.
+**Farben.** `app/gui/colors.py` setzt Fusion und eine QPalette (hell oder
+dunkel, dem Windows-Modus folgend oder fest) und haelt die semantischen Farben
+fuer das, was das Programm selbst malt. Qt 6.11 liefert
+`QStyleHints.colorScheme()` und `colorSchemeChanged`; damit ist die
+automatische Uebernahme des Windows-Modus sauber loesbar. Das frueher
+mitgelieferte VS-Code-Theme samt Iconset und Stylesheet ist entfallen; das
+Promptsymbol der Kacheln zeichnet der Delegate.
+
+**Splash.** `app/gui/splash.py` zeigt beim Start (abschaltbar) und unter
+Hilfe > Ueber den Splash aus SplashScreenPython mit dem Video
+`splash_ChristinaRicci.webp`; `AUTOBUILD.py` rechnet den Text ins Video.
 
 **Sprache.** Bezeichner im Code englisch, Oberflächentexte deutsch. Die in `11_`
 geforderten Sprachoptionen sind in M8 **gestrichen** worden: es gibt kein
@@ -1318,6 +1371,9 @@ ein.** A gegen B ist eine andere Ansicht als B gegen A, weil „nur links" und
 | 37 | `08_`: feste Frist je Schreibvorgang | `await_result` begrenzt den STILLSTAND statt der Gesamtdauer | eine feste Frist hat den Abgleich dreimal abgebrochen, obwohl der Schreiber nur mit einem grossen Vorgang davor beschaeftigt war - und eine abgelaufene Frist storniert nichts |
 | 38 | `11_`: "Konfigurationsaenderungen werden sofort validiert und gespeichert" | validiert sofort, gespeichert ohne Warten | im GUI-Thread ist jedes Warten auf den Schreibpfad falsch (Abschnitt 3.4). Der Wert liegt typisiert im Speicher, die Warteschlange ist FIFO, `shutdown` leert sie - "sofort" gilt fuer die Wirkung, nicht fuer den Plattenzugriff |
 | 39 | `01_`: Zusatztabs schliessen ohne Rueckfrage | ein Tab, der `has_unsaved_changes()` meldet, fragt nach | seit der Uebernahme von Difference Blocks kann in einem Tab ungesicherte Arbeit stehen. Die automatische Verdraengung bei zwoelf Tabs (Nr. 23) fragt NICHT - sie ueberspringt solche Tabs, denn ein Dialog ohne Zutun des Benutzers waere schlimmer als ein dreizehnter Tab |
+| 40 | `11_`: Einstellungen in der Tabelle settings | Windows-Registry (HKCU\\Software\\PicPromptEditor), auch Bootstrap und Fensterzustand | ausdruecklicher Wunsch (M11). Nebenbei entfaellt der Zirkel der Bootstrap-Werte, und Einstellungen warten nie mehr auf den Datenbank-Schreibfaden |
+| 41 | `01_`: native Qt-Widgets, Aussehen wie Visual Studio | Bedienelemente aus QtControlsPyRS, kein Theme, kein Stylesheet | ausdruecklicher Wunsch (M11); ersetzt Nr. 34 bis 36 |
+| 42 | `01_`: Ordnerbaum, Editor und Bildansicht oben, Thumbnail Explorer darunter | Ordnerbaum links ueber die ganze Hoehe, Suche oben, Raster in der Mitte, Bild ueber Prompt rechts; dazu feste Tabs fuer neueste Prompt-Paare und Vorlagen | ausdruecklicher Wunsch (M11) |
 
 ---
 
@@ -1336,6 +1392,7 @@ ein.** A gegen B ist eine andere Ansicht als B gegen A, weil „nur links" und
 | **M8** ✅ | Einstellungsdialog, Dunkelmodus, Paketierung über `AUTOBUILD.py` (i18n gestrichen) | — |
 | **M9** ✅ | Vergleichsengine neu gebaut: Zeilenzuordnung, Difference Blocks, WinMerge-Darstellung | Spannen-Rückbildung entfällt |
 | **M10** ✅ | VS-Code-Aussehen, Akzentrahmen, SVG-Symbole, „Speichern unter" statt Rückschreiben | Farbtreue in beiden Modi |
+| **M11** ✅ | Oberfläche aus QtControlsPyRS (HaloFolderList, schließbare Halo-Tabs), Theme entfernt, Konfiguration in der Registry, Konfigurationsdialog neu, Splash und AUTOBUILD mit Overlay, Schema v3 | vier gemeldete Fehler behoben |
 
 i18n ist gestrichen: die Oberfläche ist durchgehend deutsch, `ui.language`
 wurde aus der Registry entfernt. Die dazugehörige Zeile in `settings` räumt der
@@ -1380,18 +1437,13 @@ würde das die Anwendung zerlegen.
 
 ## 14. Offene Punkte
 
-1. **Fünfzehn Einstellungen ohne Wirkung.** Nachgezählt am 06.09.2026: von den
-   69 Einträgen der Registry werden fünfzehn nirgends gelesen. Sie stehen im
-   Einstellungsdialog, lassen sich verstellen und tun nichts — das ist
-   schlimmer als ein fehlender Regler, weil der Benutzer sich auf die Wirkung
-   verlässt. Die vollständige Liste steht in
-   [STATUS.md](STATUS.md); drei davon sind baulich nicht erfüllbar
-   (`system.log_level`, `system.backup_on_migration`,
-   `index.auto_reindex_on_schema_change` werden gebraucht, *bevor* die
-   Datenbank offen ist, in der sie stehen) und gehören entweder in die
-   `bootstrap.json` oder gestrichen.
+1. **Dreizehn Einstellungen ohne Wirkung.** Seit M11 blendet der
+   Konfigurationsdialog sie aus (`NOT_IN_DIALOG`). Mit der Registry wirkt
+   `system.backup_on_migration`, `system.log_level` ist gestrichen (die
+   Logstufe ist ein Bootstrap-Wert). `index.auto_reindex_on_schema_change`
+   bleibt ohne Wirkung.
 2. **Der Thumbnail-Cache wächst unbegrenzt.** `thumbnails.max_cache_mb` ist
-   einer der fünfzehn. Die Bausteine dafür sind vollständig vorhanden und
+   einer der dreizehn. Die Bausteine dafür sind vollständig vorhanden und
    getestet — `ImageRepository.stale_thumbnails`, `forget_thumbnails`,
    `thumbnail_cache_bytes`, `ThumbnailCache.delete_relative` und
    `prune_empty_dirs` —, es fehlt allein der Job, der sie ruft.
@@ -1404,7 +1456,6 @@ würde das die Anwendung zerlegen.
    Schnittstelle ist dafür vorgesehen.
 5. **Mehrere Bilder je Prompt.** Aktuell zulässig und protokolliert. Falls das
    fachlich unerwünscht ist, wird daraus ein harter Konflikt mit Meldung.
-6. **Herkunft der mitgelieferten Symbole.** Unter
-   `app/gui/assets/themes/theme-defaults/` liegen Dateien aus VS Code (MIT,
-   Microsoft). Die Farbwerte sind daraus abgeschrieben, die SVG-Symbole werden
-   ausgeliefert. Vor einer Veröffentlichung gehört die Lizenz beigelegt.
+6. **Lizenz der Bedienelemente.** QtControlsPyRS steht unter der GNU GPL v3;
+   eine weitergegebene `.exe` faellt damit ebenfalls darunter. Die frueher
+   mitgelieferten VS-Code-Dateien sind entfernt.

@@ -24,7 +24,7 @@ from PyQt6.QtCore import QObject, QTimer, pyqtSignal
 from app.cache.lru import SizedLruCache
 from app.core.cancellation import CancellationToken
 from app.core.errors import ErrorReporter
-from app.dto.models import FolderNode, ImageItem, ResultSet
+from app.dto.models import FolderNode, ImageItem, ResultSet, ThumbnailState
 from app.filesystem.file_access import FileAccess
 from app.filesystem.nas_health import NasHealthMonitor
 from app.filesystem.thumbnail_cache import ThumbnailCache
@@ -78,6 +78,8 @@ class ImageService(QObject):
         self._request_id = 0
         self._lock = threading.RLock()
         self._pending: set[int] = set()
+        #: thumbnail_keys, deren Datei kein lesbares Bild ist (in dieser Sitzung).
+        self._broken: set[str] = set()
 
         self._inbox: list[tuple[int, bytes]] = []
         self._flush_timer = QTimer(self)
@@ -270,6 +272,14 @@ class ImageService(QObject):
             for item in items:
                 if not item.thumbnail_key:
                     continue
+                # Ein Bild, aus dem schon einmal keine Vorschau wurde, nicht bei
+                # jedem Hinsehen erneut versuchen - und erneut melden. Aendert
+                # sich die Datei, aendert sich ihr thumbnail_key, und der
+                # Zustand beginnt von vorn.
+                if item.thumbnail_key in self._broken or (
+                    item.thumbnail_state == ThumbnailState.FAILED
+                ):
+                    continue
                 ready = self._ram.get((item.thumbnail_key, self._display_size))
                 if ready is not None:
                     cached.append((item.id, ready))
@@ -315,6 +325,8 @@ class ImageService(QObject):
 
     def _on_thumbnails(self, _job_id: int, payload: object) -> None:
         result: ThumbnailBatchResult = payload  # type: ignore[assignment]
+        with self._lock:
+            self._broken.update(getattr(result, "broken", ()))
         for image_id, key, size_px, data in result.ready:
             self._ram.put((key, size_px), data)
             self._inbox.append((image_id, data))

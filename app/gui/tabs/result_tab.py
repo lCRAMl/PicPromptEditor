@@ -20,7 +20,7 @@ from app.gui.library.grid_snap import GridSnapper
 from app.dto.models import ImageItem, ResultSet
 from app.gui.common.preview import PreviewController
 from app.gui.library.explorer_panel import ExplorerPanel
-from app.gui.theme import Palette
+from app.gui.colors import Palette
 from app.services.selection_service import SelectionService
 
 

@@ -22,7 +22,7 @@ from __future__ import annotations
 from PyQt6.QtGui import QSyntaxHighlighter, QTextCharFormat, QTextDocument
 
 from app.analysis.textdiff import AlignedRow, SegmentStatus
-from app.gui.theme import Palette
+from app.gui.colors import Palette
 
 
 class DiffHighlighter(QSyntaxHighlighter):

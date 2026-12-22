@@ -16,7 +16,10 @@ import json
 from dataclasses import dataclass
 from typing import Any, Callable, Iterable
 
-CONFIG_VERSION = 1
+#: 2: Einstellungen liegen in der Registry; ui.color_background,
+#: ui.color_accent_dim und system.log_level entfallen (die Logstufe ist ein
+#: Bootstrap-Wert), die ui.splash_* kommen dazu.
+CONFIG_VERSION = 2
 
 
 class ValidationError(ValueError):
@@ -122,6 +125,16 @@ def one_of(*allowed: str) -> Callable[[Any], str]:
 
     check.allowed = tuple(allowed)  # type: ignore[attr-defined]
     return check
+
+
+def color_value(value: Any) -> str:
+    """Eine Farbe als #rrggbb oder Name - geprueft ohne Qt, nur auf die Form."""
+    import re
+
+    text = str(value).strip()
+    if re.fullmatch(r"#[0-9a-fA-F]{6}([0-9a-fA-F]{2})?", text) or re.fullmatch(r"[a-zA-Z]+", text):
+        return text
+    raise ValidationError("keine Farbe: " + text)
 
 
 def scheme_colors(value: Any) -> str:
@@ -355,7 +368,7 @@ _DEFS: tuple[SettingDef, ...] = (
     SettingDef("ui.restore_session", "bool", True, "ui",
                "Offene Tabs beim Start wiederherstellen"),
     SettingDef("ui.snap_window_to_tiles", "bool", True, "ui",
-               "Fensterbreite auf ganze Kachelspalten einrasten"),
+               "Teiler neben dem Kachelraster auf ganze Kachelspalten einrasten"),
     # Die Einfaerbung im Prompt-Editor. Je Farbschema gespeichert, im Dialog
     # als ein Regler sichtbar - siehe scheme_colors().
     SettingDef("ui.color_segment_rare", "str", "", "ui",
@@ -365,27 +378,33 @@ _DEFS: tuple[SettingDef, ...] = (
     SettingDef("ui.color_segment_negative", "str", "", "ui",
                "Farbe von Negativ-Prompt-Segmenten im Editor", scheme_colors),
 
-    # Die Rahmenfarbe der Oberflaeche. Alle Flaechen tragen dieselbe Farbe;
-    # die Rahmen sind damit das Einzige, was noch gliedert - deshalb sind
-    # gerade sie einstellbar. Ebenfalls je Farbschema gespeichert: ein Blau,
-    # das auf Schwarz stimmt, verschwindet auf Weiss.
+    # Die Signalfarbe der Bedienelemente aus QtControlsPyRS: Strich unter dem
+    # aktiven Tab, Markierung im Ordnerbaum, Auswahl im Kachelraster. Je
+    # Farbschema gespeichert: ein Blau, das auf Schwarz stimmt, verschwindet
+    # auf Weiss.
     SettingDef("ui.color_accent", "str", "", "ui",
-               "Akzentfarbe: Rahmen des aktiven Elements, Linie ueber dem"
-               " aktiven Tab, Auswahl", scheme_colors),
-    SettingDef("ui.color_accent_dim", "str", "", "ui",
-               "Linienfarbe: Rahmen aller uebrigen Bedienelemente",
-               scheme_colors),
-    # Die Flaechenfarbe des ganzen Programms - Leisten, Editor, Kachelraster
-    # und Eingabefelder tragen dieselbe. Schriftfarbe und Platzhalter werden
-    # daraus abgeleitet, damit eine freie Wahl das Programm nicht unlesbar
-    # macht; siehe _derive_from_background in app/gui/theme.py.
-    SettingDef("ui.color_background", "str", "", "ui",
-               "Hintergrundfarbe des Programms (Schrift passt sich an)",
-               scheme_colors),
+               "Akzentfarbe: Strich unter dem aktiven Tab, Markierung im"
+               " Ordnerbaum, Auswahl", scheme_colors),
+
+    # Splash (qt_splash, Video aus dem SplashScreenPython-Projekt). Schrift
+    # und Farben gelten fuer den Text, den der Splash zur Laufzeit zeichnet;
+    # in der gebauten .exe steht er meist schon im Video (AUTOBUILD).
+    SettingDef("ui.splash_on_startup", "bool", True, "splash",
+               "Splash beim Programmstart zeigen"),
+    SettingDef("ui.splash_loop_count", "int", 1, "splash",
+               "Durchlaeufe des Splash-Videos (0 = endlos)", int_range(0, 20)),
+    SettingDef("ui.splash_close_when_done", "bool", True, "splash",
+               "Splash nach dem letzten Durchlauf von selbst schliessen"),
+    SettingDef("ui.splash_font_family", "str", "Aptos", "splash",
+               "Schrift des Splash-Textes (leer = Systemschrift)"),
+    SettingDef("ui.splash_font_size_pt", "int", 18, "splash",
+               "Schriftgroesse des Splash-Textes", int_range(6, 96)),
+    SettingDef("ui.splash_text_color", "str", "#dec84a", "splash",
+               "Schriftfarbe des Splash-Textes", color_value),
+    SettingDef("ui.splash_outline_color", "str", "#000000", "splash",
+               "Konturfarbe des Splash-Textes", color_value),
 
     # --- Betrieb --------------------------------------------------------------
-    SettingDef("system.log_level", "str", "INFO", "system",
-               "Logging-Stufe", one_of("DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL")),
     SettingDef("system.debug_mode", "bool", False, "system",
                "Zusatzdiagnose aktivieren"),
     SettingDef("system.error_log_max_rows", "int", 5000, "system",
@@ -401,6 +420,38 @@ _DEFS: tuple[SettingDef, ...] = (
 )
 
 SETTINGS: dict[str, SettingDef] = {d.key: d for d in _DEFS}
+
+#: Was der Konfigurationsdialog NICHT zeigt: Einstellungen, die (noch) nichts
+#: bewirken - tests/test_architecture.py fuehrt sie als Schuldliste -, und die
+#: Buchfuehrung der Konfigurationsversion. Ein Regler ohne Wirkung ist
+#: schlimmer als ein fehlender: man verlaesst sich auf ihn.
+NOT_IN_DIALOG = frozenset({
+    "library.follow_subfolders",
+    "index.hash_images",
+    "index.hash_partial_bytes",
+    "index.auto_reindex_on_schema_change",
+    "thumbnails.max_cache_mb",
+    "thumbnails.preload_rows",
+    "cache.ram_prompts",
+    "cache.cleanup_interval_s",
+    "search.fts_prefix_matching",
+    "analysis.evolution_auto_rebuild",
+    "parsing.index_words",
+    "ui.restore_session",
+    "system.debug_mode",
+    "system.config_version",
+})
+
+#: Angezeigte Namen fuer Auswahlwerte, die sonst als Kennung dastuenden.
+CHOICE_LABELS: dict[str, dict[str, str]] = {
+    "ui.theme": {"system": "Wie Windows", "light": "Hell", "dark": "Dunkel"},
+    "parsing.format": {
+        "auto": "Automatisch erkennen", "prose_sectioned": "Prosa mit Abschnitten",
+        "a1111": "AUTOMATIC1111", "tag_list": "Tag-Liste", "plain": "Klartext",
+    },
+    "compare.intra_line_mode": {"word": "Wortweise", "character": "Zeichenweise"},
+    "compare.algorithm": {"sequence_matcher": "SequenceMatcher", "patience": "Patience"},
+}
 
 
 def all_defs() -> Iterable[SettingDef]:

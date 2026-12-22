@@ -40,7 +40,6 @@ from PyQt6.QtWidgets import (
     QFileDialog,
     QHBoxLayout,
     QLabel,
-    QMessageBox,
     QSplitter,
     QToolBar,
     QVBoxLayout,
@@ -56,7 +55,8 @@ from app.gui.compare.overview_bar import OverviewBar
 from app.gui.compare.row_heights import equalizing_margins
 from app.gui.compare.scroll_sync import ScrollLink
 from app.gui.image.image_view import ImageView
-from app.gui.theme import Palette
+from app.gui.colors import Palette
+from app.gui.common import controls
 from app.jobs.scan_jobs import QueryJob
 
 #: Wartezeit, bevor nach einer Groessenaenderung neu ausgeglichen wird. Beim
@@ -576,7 +576,7 @@ class CompareTab(QWidget):
         if prompt is None:
             return
         if not getattr(self._prompts, "can_write", False):
-            QMessageBox.information(
+            controls.inform(
                 self,
                 "Speichern abgeschaltet",
                 "Das Speichern ist in den Einstellungen abgeschaltet"
@@ -623,13 +623,13 @@ class CompareTab(QWidget):
             if not self._is_original(gewaehlt):
                 return gewaehlt
 
-            QMessageBox.warning(
+            controls.inform(
                 self,
                 "Originaldatei",
                 "Diese Datei ist eine der beiden verglichenen Vorlagen und"
-                " wird nicht ueberschrieben.\n\n"
-                + gewaehlt
-                + "\n\nBitte einen anderen Namen waehlen.",
+                " wird nicht ueberschrieben.",
+                gewaehlt + "\n\nBitte einen anderen Namen waehlen.",
+                kind="warning",
             )
             vorschlag = gewaehlt
 
@@ -653,19 +653,18 @@ class CompareTab(QWidget):
         self._pending_save = None
 
         if status != "saved":
-            QMessageBox.warning(self, "Nicht gespeichert", message)
+            controls.inform(self, "Nicht gespeichert", message, kind="warning")
             return
 
         self._dirty.discard(side)
         self._saved_as[side] = ziel
         self._status.setText(self._describe())
         self._update_actions()
-        QMessageBox.information(
+        controls.inform(
             self,
             "Gespeichert",
-            "Gespeichert unter\n\n"
-            + ziel
-            + "\n\nDie verglichenen Vorlagen sind unveraendert geblieben.",
+            "Gespeichert unter " + ziel,
+            "Die verglichenen Vorlagen sind unveraendert geblieben.",
         )
 
     # Bilder -------------------------------------------------------------------

@@ -23,7 +23,7 @@ from typing import Callable, Sequence
 
 from app.core.errors import AppError, ErrorReporter, Severity
 from app.database.connection import Database
-from app.database.migrations import m001_initial, m002_token_stats
+from app.database.migrations import m001_initial, m002_token_stats, m003_settings_to_registry
 
 
 @dataclass(frozen=True)
@@ -36,6 +36,11 @@ class Migration:
 MIGRATIONS: Sequence[Migration] = (
     Migration(m001_initial.VERSION, m001_initial.NAME, m001_initial.up),
     Migration(m002_token_stats.VERSION, m002_token_stats.NAME, m002_token_stats.up),
+    Migration(
+        m003_settings_to_registry.VERSION,
+        m003_settings_to_registry.NAME,
+        m003_settings_to_registry.up,
+    ),
 )
 
 SCHEMA_VERSION = max(m.version for m in MIGRATIONS)
@@ -52,16 +57,20 @@ def pending(current_version: int) -> list[Migration]:
 
 
 def apply_migrations(
-    database: Database, reporter: ErrorReporter | None = None
+    database: Database, reporter: ErrorReporter | None = None, *, backup: bool = True
 ) -> list[Migration]:
-    """Bringt die Datenbank auf SCHEMA_VERSION. Liefert die angewandten Migrationen."""
+    """Bringt die Datenbank auf SCHEMA_VERSION. Liefert die angewandten Migrationen.
+
+    `backup=False` (Einstellung system.backup_on_migration) spart die Kopie
+    der ganzen Datenbank vor der Migration - auf eigene Gefahr.
+    """
     current = database.user_version
     todo = pending(current)
     if not todo:
         return []
 
     is_existing = current > 0
-    if is_existing:
+    if is_existing and backup:
         backup = database.path.with_name(
             database.path.stem + ".pre-v" + str(SCHEMA_VERSION) + ".bak"
         )

@@ -21,7 +21,7 @@ from app.gui.editor.highlighter import SegmentSpan
 from app.gui.common.offsets import dropped_positions as _dropped_positions
 from app.gui.common.offsets import shift as _shift
 from app.gui.editor.prompt_editor import PromptEditor
-from app.gui.theme import _LIGHT
+from app.gui.colors import LIGHT
 
 CR = chr(13)
 LF = chr(10)
@@ -57,7 +57,7 @@ class TestVerworfeneZeichen:
 
 class TestUmrechnungImEditor:
     def _editor(self, qapp, raw: str) -> PromptEditor:
-        editor = PromptEditor(11, _LIGHT)
+        editor = PromptEditor(11, LIGHT)
         editor._prompt = type("P", (), {"text": raw})()
         editor.setPlainText(raw)
         return editor
@@ -104,7 +104,7 @@ class TestUmrechnungImEditor:
         assert dokument[richtig.start : richtig.end] == gesucht
 
     def test_leerer_prompt_stuerzt_nicht_ab(self, qapp) -> None:
-        editor = PromptEditor(11, _LIGHT)
+        editor = PromptEditor(11, LIGHT)
         editor._prompt = None
         assert editor._translate([make_span(0, 5)]) == [make_span(0, 5)]
 

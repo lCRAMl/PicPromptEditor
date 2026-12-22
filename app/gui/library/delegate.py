@@ -10,8 +10,8 @@ Dateizugriff zurueck. Er zeichnet ausschliesslich, was das Modell liefert.
 
 from __future__ import annotations
 
-from PyQt6.QtCore import QModelIndex, QRect, QSize, Qt
-from PyQt6.QtGui import QColor, QFontMetrics, QPainter, QPen, QPixmap
+from PyQt6.QtCore import QModelIndex, QPointF, QRect, QRectF, QSize, Qt
+from PyQt6.QtGui import QColor, QFontMetrics, QPainter, QPainterPath, QPen, QPixmap
 from PyQt6.QtWidgets import QStyle, QStyledItemDelegate, QStyleOptionViewItem
 
 from app.gui.library.thumbnail_model import (
@@ -21,8 +21,7 @@ from app.gui.library.thumbnail_model import (
     PIXMAP_ROLE,
     SLOT_ROLE,
 )
-from app.gui import icons
-from app.gui.theme import Palette
+from app.gui.colors import Palette
 
 LABEL_HEIGHT = 18
 PADDING = 6
@@ -54,16 +53,13 @@ class ThumbnailDelegate(QStyledItemDelegate):
     def _prompt_icon(self, size: int) -> QPixmap:
         """Das Promptsymbol in der gewuenschten Kantenlaenge.
 
-        Kommt aus dem mitgelieferten VS-Code-Iconset und wird in der
-        ZIELGROESSE gerendert, nicht aus einer grossen Fassung verkleinert.
-        Bei achtzehn Bildpunkten ist das ein sichtbarer Unterschied.
-
-        Zwischengespeichert wird in `app/gui/icons.py`, je Groesse und
-        Farbschema. Der Schluessel enthaelt das Schema, deshalb braucht ein
-        Themewechsel hier nichts zu leeren - er greift einfach auf einen
-        anderen Eintrag zu.
+        Ein Blatt mit umgeknickter Ecke und drei Zeilen, gezeichnet in der
+        ZIELGROESSE statt aus einer Bilddatei verkleinert - bei achtzehn
+        Bildpunkten ist das ein sichtbarer Unterschied. Je Groesse und
+        Farbschema einmal gezeichnet; bei tausend sichtbaren Kacheln waere
+        ein Zeichnen je Kachel tausendfache Arbeit.
         """
-        return icons.prompt_badge(size, self._palette.dark)
+        return prompt_badge(size, self._palette.dark)
 
     def sizeHint(self, option: QStyleOptionViewItem, index: QModelIndex) -> QSize:
         return QSize(self._tile + 2 * PADDING, self._tile + LABEL_HEIGHT + 2 * PADDING)
@@ -217,3 +213,52 @@ class ThumbnailDelegate(QStyledItemDelegate):
         painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, False)
         painter.drawPixmap(target.topLeft(), icon)
         painter.restore()
+
+
+#: Gezeichnete Promptsymbole, je (Kantenlaenge, dunkel).
+_BADGES: dict[tuple[int, bool], QPixmap] = {}
+
+
+def prompt_badge(size: int, dark: bool) -> QPixmap:
+    """Das Promptsymbol: ein Blatt mit Eselsohr und Textzeilen.
+
+    Hell auf dunklem Grund, dunkel auf hellem - es liegt auf dem Vorschaubild
+    und braucht deshalb einen Grund, der sich davon abhebt.
+    """
+    size = max(1, int(size))
+    key = (size, bool(dark))
+    ready = _BADGES.get(key)
+    if ready is not None:
+        return ready
+
+    pixmap = QPixmap(size, size)
+    pixmap.fill(Qt.GlobalColor.transparent)
+    painter = QPainter(pixmap)
+    painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+    paper = QColor(235, 235, 235) if dark else QColor(255, 255, 255)
+    ink = QColor(60, 60, 60)
+    edge = max(1.0, size / 16.0)
+    sheet = QRectF(size * 0.18, size * 0.08, size * 0.64, size * 0.84)
+    fold = sheet.width() * 0.32
+    path = QPainterPath()
+    path.moveTo(sheet.left(), sheet.top())
+    path.lineTo(sheet.right() - fold, sheet.top())
+    path.lineTo(sheet.right(), sheet.top() + fold)
+    path.lineTo(sheet.right(), sheet.bottom())
+    path.lineTo(sheet.left(), sheet.bottom())
+    path.closeSubpath()
+    painter.setPen(QPen(ink, edge))
+    painter.setBrush(paper)
+    painter.drawPath(path)
+    painter.drawLine(QPointF(sheet.right() - fold, sheet.top()),
+                     QPointF(sheet.right() - fold, sheet.top() + fold))
+    painter.drawLine(QPointF(sheet.right() - fold, sheet.top() + fold),
+                     QPointF(sheet.right(), sheet.top() + fold))
+    lines = 3 if size >= 12 else 2
+    for row in range(lines):
+        y = sheet.top() + fold + (row + 1) * (sheet.height() - fold) / (lines + 1)
+        painter.drawLine(QPointF(sheet.left() + sheet.width() * 0.2, y),
+                         QPointF(sheet.right() - sheet.width() * 0.2, y))
+    painter.end()
+    _BADGES[key] = pixmap
+    return pixmap

@@ -27,8 +27,12 @@ Entwickelt und kalibriert an einer echten Bibliothek mit rund 28.000 Bildern und
 | **Nachverfolgen** | Ähnliche Prompts werden zu Familien gruppiert; die Prompt Evolution zeigt die Familie als Stammbaum, dessen Knoten die **Änderung zum Elter** benennen. |
 | **Aushalten** | Ein NAS-Ausfall legt nichts lahm: Circuit-Breaker, aggregiertes Fehlerprotokoll, Problemliste in der Statusleiste. Kein Dialog, der den Betrieb unterbricht. |
 
-Oberfläche und Farbschema folgen VS Code, hell und dunkel, dem Windows-Modus folgend oder
-fest eingestellt.
+Die Oberfläche ist aus den Bedienelementen von
+[QtControlsPyRS](https://github.com/lCRAMl/QtControlsPyRS) gebaut — Tableiste, Ordnerbaum,
+Suchfeld, Auswahlfelder, Knöpfe, Bildlaufleisten, Dialoge und Statuszeile im Halo-Stil —,
+hell und dunkel, dem Windows-Modus folgend oder fest eingestellt. Beim Start und unter
+**Hilfe → Über** erscheint der Splash aus
+[SplashScreenPython](https://github.com/lCRAMl/SplashScreenPython) mit Version und Commit.
 
 ---
 
@@ -38,15 +42,23 @@ Es wird bewusst **kein virtuelles Environment** verwendet (Projektvorgabe); die 
 Pakete liegen in der genutzten Python-Installation. Wer neu aufsetzt:
 
 ```
-pip install -r requirements.txt        # PyQt6, Pillow, numpy
-pip install -r requirements-dev.txt    # zusätzlich pytest
+pip install -r requirements.txt        # PyQt6, Pillow, numpy, qt-controls-pyrs, qt-splash
+pip install -r requirements-dev.txt    # zusätzlich pytest, PyInstaller, OpenCV (Bau)
+```
+
+Für die Arbeit an den beiden eigenen Bibliotheken werden sie editierbar aus den
+Nachbarprojekten installiert — das Splash-Video liegt in SplashScreenPython:
+
+```
+pip install -e ..\QtControlsPyRS ..\SplashScreenPython
 ```
 
 ```
 python -m app                   # Anwendung starten
 python -m app --check           # nur Startsequenz prüfen, ohne Oberfläche
 python -m app --json            # Systemzustand maschinenlesbar
-python -m app --bootstrap PFAD  # mit isolierter Konfiguration (Zweitinstanz)
+python -m app --config PFAD     # Konfiguration in einer JSON-Datei statt der Registry
+                                #   (Zweitinstanz, Tests)
 ```
 
 Beim ersten Start ist noch kein Bibliotheksordner eingebunden:
@@ -57,9 +69,16 @@ abbrechen.
 
 ### Bedienung
 
+Der Tab **Bibliothek** zeigt links den Ordnerbaum über die ganze Höhe, rechts oben die
+Volltextsuche, darunter das Kachelraster mit seiner Sortierung und daneben Bild und Prompt
+untereinander. Daneben stehen fest die Tabs **Neueste Prompt-Paare** und **Neueste
+Vorlagen**; sie werden beim Start und nach jedem Abgleich aufgefrischt. Alle weiteren Tabs
+tragen ein × zum Schließen.
+
 | Aktion | Wirkung |
 |---|---|
 | Klick auf Ordner | lädt den Inhalt in das Kachelraster |
+| Klick auf den Pfeil, Doppelklick, ←/→ im Ordnerbaum | Unterordner auf- und zuklappen |
 | Rechtsklick auf Ordner | in neuem Tab öffnen, neu einlesen, im Explorer öffnen |
 | Klick auf Kachel | lädt Bild und Prompt in die Vorschau |
 | Doppelklick auf Kachel | öffnet einen Detailtab mit Bild und Prompt |
@@ -68,8 +87,10 @@ abbrechen.
 | `Strg+F` | Suchfeld fokussieren |
 | `Strg+Enter` | aktuelles Ergebnis als eigenen Tab festhalten |
 | `Strg+D` | Vergleich der beiden markierten Bilder |
-| `Strg+N` / `Strg+Umschalt+N` | neueste Prompt-Paare bzw. neueste Vorlagen |
+| `Strg+N` / `Strg+Umschalt+N` | zum Tab Neueste Prompt-Paare bzw. Neueste Vorlagen, frisch geladen |
+| × oder Mittelklick auf einen Tab | Tab schließen (die drei festen bleiben) |
 | `Strg+,` | Einstellungen |
+| `F1` | Splash mit Version und Commit |
 | `F5` | Bibliothek abgleichen |
 | `Strg` + Mausrad im Raster | Kachelgröße ändern |
 | Mausrad in der Bildansicht | Zoom; Ziehen schwenkt |
@@ -99,16 +120,17 @@ gui                         Fenster, Tabs, Editor, Vergleich, Evolution
 | Baustein | Ort |
 |---|---|
 | Fehlerobjekte, Abbruchtoken, Pfade, Textdekodierung | `app/core/` |
-| Bootstrap-Datei und Einstellungsregistry | `app/config/` |
+| Konfigurationsspeicher (Registry), Bootstrap, Einstellungsschema | `app/config/` |
 | Verbindungen, serialisierter Schreibthread, Migrationen | `app/database/` |
-| Ordner, Bilder, Prompts, Segmente, Familien, Einstellungen, Fehler | `app/repositories/` |
+| Ordner, Bilder, Prompts, Segmente, Familien, Fehler | `app/repositories/` |
 | Scanner, NAS-Circuit-Breaker, Dateizugriff, Thumbnail-Cache, atomares Schreiben | `app/filesystem/` |
 | Parsing-Engine: Formate, Sektionen, Gewichte | `app/analysis/parsing/` |
 | Ähnlichkeit, Familien, Varianten, Evolution | `app/analysis/` |
 | Zeilenvergleich: Ausrichtung, Wortverfeinerung, Blöcke, Übernahme | `app/analysis/textdiff/` |
 | JobManager mit drei Pools, Scan-, Thumbnail-, Analysejobs | `app/jobs/` |
 | Image-, Prompt-, Index-, Analysis-, Compare-, Evolution-, System-, Watch-Service | `app/services/` |
-| Hauptfenster, Ordnerbaum, Kachelraster, Bildansicht, Editor, Statusleiste | `app/gui/` |
+| Hauptfenster, Ordnerbaum, Kachelraster, Bildansicht, Editor, Statusleiste, Splash | `app/gui/` |
+| Die Halo-Widgets aus QtControlsPyRS, auf das Programm eingestellt | `app/gui/common/controls.py` |
 
 ### Zwei Entscheidungen, die alles andere prägen
 
@@ -138,13 +160,12 @@ Die vollständige Architektur samt Abweichungsregister steht in
 python -m pytest
 ```
 
-830 Tests, 4 übersprungen. Die GUI-Tests laufen über die Offscreen-Plattform von Qt und
-brauchen keinen Bildschirm; ein paar Theme-Tests überspringen sich dort selbst, weil die
-Offscreen-Plattform kein dunkles Schema kennt. Vollständig laufen sie mit:
-
-```
-QT_QPA_PLATFORM=windows python -m pytest tests/test_theme.py
-```
+Rund 850 Tests. Die GUI-Tests laufen über die Offscreen-Plattform von Qt und brauchen
+keinen Bildschirm; zwei Geometrietests überspringen sich dort selbst, weil der virtuelle
+Bildschirm zu klein ist. Die Registry-Tests schreiben unter
+`HKEY_CURRENT_USER\Software\PicPromptEditorTest\…` und räumen danach auf; alle übrigen
+Tests benutzen eine Konfigurationsdatei im Testordner und lassen die echte Konfiguration
+unberührt.
 
 Die Tests sind zu einem guten Teil **Regressionstests mit Vorgeschichte**: jeder im Betrieb
 gefundene Fehler hat eine eigene Testklasse, deren Docstring das Symptom und die Ursache
@@ -155,11 +176,15 @@ festhält. Wer eine davon löscht, sollte den Docstring vorher lesen.
 ## Bauen
 
 ```
-python AUTOBUILD.py
+python AUTOBUILD.py [--allow-no-overlay] [--version-only] [--keep-build]
 ```
 
-Schreibt die Version nach `build_version.py`, baut mit PyInstaller eine einzelne `.exe`
-nach `output/` und legt eine Verknüpfung daneben.
+Rechnet den Text des Splash (Name, Version, Bauzeit, Commit) mit `qt_splash.bake` ins
+Video `splash_ChristinaRicci.webp`, schreibt die Version nach `build_version.py`, baut mit
+PyInstaller eine einzelne `.exe` nach `output/` — mit Video, Splash-Projekt und Overlay — und
+legt eine Startmenü-Verknüpfung ohne Versionsnummer an, damit eine angeheftete Kachel jeden
+neuen Bau startet. Fehlt etwas für das Overlay, bricht der Bau ab, bevor etwas geschrieben
+ist; mit `--allow-no-overlay` geht es ohne, und der Splash zeichnet den Text zur Laufzeit.
 
 **Die Falle dieses Projekts:** In der genutzten Python-Installation liegen PyQt6 6.11 und
 PySide6 6.9 nebeneinander, beide mit gleichnamigen Qt6-DLLs. Wird PySide6 zuerst geladen,
@@ -190,15 +215,27 @@ zum Kalibrieren von `analysis.cluster_threshold` auf die eigene Bibliothek.
 
 ## Ablageorte zur Laufzeit
 
-Alles liegt unter `%LOCALAPPDATA%\PicPromptEditor\` und ist über `bootstrap.json`
-verschiebbar. Nichts davon gehört ins Repository (siehe `.gitignore`):
+Die Konfiguration liegt in der Registry, alles Übrige unter `%LOCALAPPDATA%\PicPromptEditor\`
+(über die Bootstrap-Werte verschiebbar, im Dialog unter **Pfade und Protokoll**). Nichts
+davon gehört ins Repository (siehe `.gitignore`):
 
 ```
-bootstrap.json      Datenbankpfad, Cachepfad, Logging-Ziel
-library.db          die einzige Datenbank (WAL-Modus, Schema v2)
-thumbnails/         persistenter WebP-Cache, zweistufig geshardet
-logs/               rotierende Logdateien
+HKEY_CURRENT_USER\Software\PicPromptEditor
+    Bootstrap       Datenbankpfad, Cachepfad, Logordner, Logstufe
+    Settings        alle Einstellungen, je eine Zeichenkette
+    Window          Fenstergeometrie und Teiler (binär)
+    Meta            Buchführung der Übernahme
+
+%LOCALAPPDATA%\PicPromptEditor\
+    library.db      die einzige Datenbank (WAL-Modus, Schema v3)
+    thumbnails/     persistenter WebP-Cache, zweistufig geshardet
+    logs/           rotierende Logdateien
 ```
+
+Eine Installation von vor der Registry-Fassung wird beim ersten Start übernommen: die
+`bootstrap.json` einmal eingelesen und in `bootstrap.json.migrated` umbenannt, die Tabelle
+`settings` der Datenbank ausgelesen und danach von Migration 3 entfernt (die Sicherung
+`library.pre-v3.bak` enthält sie noch).
 
 Die Datenbank hält nur Metadaten, Prompttexte, Analyseergebnisse und Cacheverwaltung —
 keine Bilder, keine BLOBs.
@@ -209,12 +246,13 @@ keine Bilder, keine BLOBs.
 
 Ehrlicher Stand statt Wunschliste:
 
-* **Fünfzehn der 69 Einstellungen werden nirgends gelesen.** Sie stehen im Dialog und tun
-  nichts; `tests/test_architecture.py` führt die Liste, damit sie nicht wächst. Drei davon
-  sind baulich nicht erfüllbar — sie werden gebraucht, bevor die Datenbank offen ist, in
-  der sie stehen.
+* **Dreizehn Einstellungen werden nirgends gelesen.** Der Konfigurationsdialog blendet sie
+  aus (`NOT_IN_DIALOG` in `app/config/schema.py`); `tests/test_architecture.py` führt die
+  Liste, damit sie nicht wächst. Seit die Einstellungen vor der Datenbank geladen werden,
+  wirkt `system.backup_on_migration`; die doppelte Logstufe `system.log_level` ist
+  gestrichen.
 * **Der Thumbnail-Cache wächst unbegrenzt.** `thumbnails.max_cache_mb` ist eine der
-  fünfzehn. Die Bausteine sind vorhanden und getestet, es fehlt der Job, der sie ruft.
+  dreizehn. Die Bausteine sind vorhanden und getestet, es fehlt der Job, der sie ruft.
 * **Jenseits von 20.000 Prompts** wird die Kandidatenauswahl der Ähnlichkeit auf MinHash/LSH
   umgestellt werden müssen; die Schnittstelle ist dafür vorgesehen.
 
@@ -222,9 +260,13 @@ Ausführlich in [doc/ARCHITECTURE.md](doc/ARCHITECTURE.md), Abschnitt 14.
 
 ---
 
-## Drittanbieter
+## Eigene Bibliotheken
 
-Unter `app/gui/assets/themes/theme-defaults/` liegen Dateien aus Visual Studio Code
-(© Microsoft, MIT-Lizenz): die Ordner- und Dokumentsymbole werden ausgeliefert, die
-Farbwerte der Themes „Dark Modern" und „Light Modern" sind als Konstanten nach
-`app/gui/theme.py` übernommen. Vor einer Veröffentlichung gehört der Lizenztext beigelegt.
+* **QtControlsPyRS** (`qt-controls-pyrs`, ab 0.5.0) — die Bedienelemente. Für dieses
+  Programm hinzugekommen: `HaloFolderList` (der Ordnerbaum) und schließbare Reiter im
+  `HaloTabWidget`. Die Bibliothek steht unter der GNU GPL v3; eine weitergegebene `.exe`
+  fällt damit ebenfalls unter die GPL.
+* **SplashScreenPython** (`qt-splash`) — der Splash und das Einrechnen des Textes ins Video
+  beim Bau.
+
+Das frühere VS-Code-Theme samt Iconset (`app/gui/assets/themes/`) ist entfernt.

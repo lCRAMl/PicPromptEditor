@@ -16,7 +16,7 @@ EXPECTED_TABLES = {
     "folders", "images", "prompts", "prompt_sections", "prompt_tokens", "prompt_params",
     "tokens", "token_frequency", "thumbnails", "prompt_clusters", "cluster_members",
     "prompt_variants", "prompt_neighbors", "evolution_cache", "dirty_prompts",
-    "analysis_state", "settings", "library_stats", "scan_history", "error_log",
+    "analysis_state", "library_stats", "scan_history", "error_log",
     "system_status", "schema_migrations",
 }
 
@@ -153,15 +153,15 @@ class TestWriter:
         for i in range(60):
             key = "k" + str(i)
             writer.execute(
-                "INSERT INTO settings(key, value, value_type) VALUES (?, '1', 'str')", (key,)
+                "INSERT INTO library_stats(key, int_value) VALUES (?, 1)", (key,)
             ).result(timeout=10)
             assert database.scalar(
-                "SELECT COUNT(*) FROM settings WHERE key = ?", (key,)
+                "SELECT COUNT(*) FROM library_stats WHERE key = ?", (key,)
             ) == 1, "nach result() muss der Leser den Wert sehen"
 
-            writer.execute("DELETE FROM settings WHERE key = ?", (key,)).result(timeout=10)
+            writer.execute("DELETE FROM library_stats WHERE key = ?", (key,)).result(timeout=10)
             assert database.scalar(
-                "SELECT COUNT(*) FROM settings WHERE key = ?", (key,)
+                "SELECT COUNT(*) FROM library_stats WHERE key = ?", (key,)
             ) == 0, "nach result() muss der Leser die Loeschung sehen"
 
     def test_write_order_is_preserved(self, database: Database, writer: DbWriter) -> None:
@@ -172,14 +172,14 @@ class TestWriter:
         Ergebnis umkehren.
         """
         writer.execute(
-            "INSERT INTO settings(key, value, value_type) VALUES ('order', 'a', 'str')"
+            "INSERT INTO library_stats(key, int_value) VALUES ('order', 1)"
         )
-        writer.execute("DELETE FROM settings WHERE key = 'order'")
+        writer.execute("DELETE FROM library_stats WHERE key = 'order'")
         writer.execute(
-            "INSERT INTO settings(key, value, value_type) VALUES ('order', 'b', 'str')"
+            "INSERT INTO library_stats(key, int_value) VALUES ('order', 2)"
         )
         writer.flush()
-        assert database.scalar("SELECT value FROM settings WHERE key = 'order'") == "b"
+        assert database.scalar("SELECT int_value FROM library_stats WHERE key = 'order'") == 2
 
     def test_commit_failure_fails_every_future_in_the_batch(
         self, database: Database, writer: DbWriter
@@ -192,14 +192,14 @@ class TestWriter:
         """
         ok = writer.submit(
             lambda conn: conn.execute(
-                "INSERT INTO settings(key, value, value_type) VALUES ('x', '1', 'str')"
+                "INSERT INTO library_stats(key, int_value) VALUES ('x', 1)"
             )
         )
         writer.submit(lambda conn: conn.execute("ROLLBACK"))
 
         with pytest.raises(Exception):
             ok.result(timeout=10)
-        assert database.scalar("SELECT COUNT(*) FROM settings WHERE key = 'x'") == 0
+        assert database.scalar("SELECT COUNT(*) FROM library_stats WHERE key = 'x'") == 0
 
 
 class TestViews:

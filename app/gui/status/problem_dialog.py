@@ -9,8 +9,7 @@ from __future__ import annotations
 
 from PyQt6.QtCore import Qt
 from PyQt6.QtWidgets import (
-    QDialog,
-    QDialogButtonBox,
+    QHBoxLayout,
     QHeaderView,
     QLabel,
     QPlainTextEdit,
@@ -23,17 +22,18 @@ from PyQt6.QtWidgets import (
 
 from app.core.errors import Severity
 from app.dto.models import ErrorEntry
+from app.gui.common.controls import Button, Dialog, halo_scrollbars
 from app.services.system_service import SystemService
 
 
-class ProblemDialog(QDialog):
+class ProblemDialog(Dialog):
     def __init__(self, service: SystemService, parent: QWidget | None = None) -> None:
-        super().__init__(parent)
+        super().__init__("Probleme", parent)
         self._service = service
-        self.setWindowTitle("Probleme")
-        self.resize(900, 500)
+        self.resize(940, 560)
 
-        layout = QVBoxLayout(self)
+        layout = QVBoxLayout(self.body)
+        layout.setContentsMargins(0, 0, 0, 0)
         self._summary = QLabel()
         layout.addWidget(self._summary)
 
@@ -43,26 +43,32 @@ class ProblemDialog(QDialog):
         self._tree.setHeaderLabels(["Stufe", "Anzahl", "Quelle", "Meldung", "Zuletzt"])
         self._tree.setRootIsDecorated(False)
         self._tree.setAlternatingRowColors(True)
+        halo_scrollbars(self._tree, horizontal=True)
         header = self._tree.header()
         header.setSectionResizeMode(3, QHeaderView.ResizeMode.Stretch)
         self._tree.currentItemChanged.connect(self._on_selection)
         splitter.addWidget(self._tree)
 
         self._details = QPlainTextEdit()
+        halo_scrollbars(self._details)
         self._details.setReadOnly(True)
         self._details.setPlaceholderText("Kein Eintrag ausgewaehlt")
         splitter.addWidget(self._details)
         splitter.setSizes([320, 160])
         layout.addWidget(splitter, 1)
 
-        buttons = QDialogButtonBox()
-        refresh = buttons.addButton("Aktualisieren", QDialogButtonBox.ButtonRole.ActionRole)
-        resolve = buttons.addButton("Als erledigt markieren", QDialogButtonBox.ButtonRole.ActionRole)
-        buttons.addButton(QDialogButtonBox.StandardButton.Close)
+        buttons = QHBoxLayout()
+        refresh = Button("Aktualisieren")
+        resolve = Button("Als erledigt markieren")
+        close = Button("Schliessen")
         refresh.clicked.connect(self.reload)
         resolve.clicked.connect(self._resolve_current)
-        buttons.rejected.connect(self.reject)
-        layout.addWidget(buttons)
+        close.clicked.connect(self.reject)
+        buttons.addWidget(refresh)
+        buttons.addWidget(resolve)
+        buttons.addStretch(1)
+        buttons.addWidget(close)
+        layout.addLayout(buttons)
 
         self.reload()
 

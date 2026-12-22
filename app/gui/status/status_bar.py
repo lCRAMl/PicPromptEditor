@@ -1,34 +1,43 @@
-"""Statusleiste nach Vorbild von Visual Studio.
+"""Statusleiste.
 
 Spezifikation 08 verlangt ausdruecklich, Warnungen und Fehler NICHT ueber
 aufdringliche Dialoge zu zeigen, solange keine Benutzeraktion noetig ist.
 Stattdessen: eine dauerhafte Anzeige des Systemzustands, die auf Klick eine
 Problemliste oeffnet.
 
-Angezeigt werden Herkunft der aktuellen Ergebnisse, laufende Hintergrundarbeit,
-Bibliotheksumfang, NAS-Zustand und die Zahl offener Probleme.
+Links steht die Meldungszeile aus QtControlsPyRS (`StatusBar`). Sie haengt
+nicht im Layout, sondern schwebt ueber einem Platzhalter: eine lange Meldung
+klappt kurz nach oben auf, ohne die Fensteraufteilung zu verschieben, und
+Warnungen und Fehler tragen Farbe und einen Balken. Ohne Meldung zeigt sie die
+Herkunft der aktuellen Ergebnisse.
 
-**Feste Breiten sind hier keine Kosmetik.** Die Tatigkeitsanzeige nennt waehrend
-eines Abgleichs den gerade gelesenen Ordner, und Ordnerpfade sind
+Rechts daneben, mit festen Breiten: laufende Hintergrundarbeit,
+Fortschritt, Bibliotheksumfang, NAS-Zustand und die Zahl offener Probleme.
+
+**Feste Breiten sind hier keine Kosmetik.** Die Taetigkeitsanzeige nennt
+waehrend eines Abgleichs den gerade gelesenen Ordner, und Ordnerpfade sind
 unterschiedlich lang. Ohne feste Breite schiebt jeder neue Pfad die Anzeigen
-rechts daneben hin und her - die ganze Leiste zappelt, und lesen kann man
-waehrenddessen gar nichts. Was nicht hineinpasst, wird in der MITTE gekuerzt:
+rechts daneben hin und her. Was nicht hineinpasst, wird in der MITTE gekuerzt:
 bei einem Pfad sind Anfang und Ende aussagekraeftig, die Mitte selten.
 """
 
 from __future__ import annotations
 
-from PyQt6.QtCore import Qt, pyqtSignal
-from PyQt6.QtGui import QFontMetrics
-from PyQt6.QtWidgets import QLabel, QProgressBar, QPushButton, QStatusBar, QWidget
+from PyQt6.QtCore import Qt, QTimer, pyqtSignal
+from PyQt6.QtGui import QFontMetrics, QPalette
+from PyQt6.QtWidgets import QLabel, QProgressBar, QSizePolicy, QStatusBar, QWidget
+from qt_controls_pyrs import StatusBar as MessageLine
 
-from app.gui.theme import Palette
+from app.gui.colors import Palette
+from app.gui.common.controls import StatusButton, tinted
 from app.services.system_service import SystemStatus
 
-
-#: Feste Breite der Tatigkeitsanzeige. Breit genug fuer einen brauchbaren
+#: Feste Breite der Taetigkeitsanzeige. Breit genug fuer einen brauchbaren
 #: Ausschnitt eines Pfades, schmal genug, dass daneben noch Platz bleibt.
 ACTIVITY_WIDTH = 320
+
+#: Hoehe der Meldungszeile im zusammengeklappten Zustand.
+LINE_HEIGHT = 20
 
 
 def elide(label: QLabel, text: str) -> None:
@@ -56,21 +65,32 @@ class StatusBar(QStatusBar):
     def __init__(self, palette: Palette, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self._palette = palette
+        self._origin = "Bereit"
+        self._message = ""
+        self.setSizeGripEnabled(True)
 
-        self._origin = QLabel("Bereit")
-        self._origin.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
-        self.addWidget(self._origin, 1)
+        # Der Platzhalter haelt die Zeile im Layout frei; die Meldungszeile
+        # schwebt darueber und darf nach oben ueber den Inhalt aufklappen.
+        self._slot = QWidget()
+        self._slot.setFixedHeight(LINE_HEIGHT)
+        self._slot.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+        self.addWidget(self._slot, 1)
+        self._line = MessageLine(self._slot, parent if parent is not None else self)
+        self._line.setText(self._origin)
+        self._line.details_requested.connect(lambda *_: self.problems_requested.emit())
 
-        # Reihenfolge: erst die Tatigkeit (mit dem Pfad), dann der Balken.
-        # addPermanentWidget haengt von links nach rechts an; die Pfadanzeige
-        # steht damit weiter aussen und der Balken naeher an den Zahlen, zu
-        # denen er gehoert.
+        self._message_timer = QTimer(self)
+        self._message_timer.setSingleShot(True)
+        self._message_timer.timeout.connect(self.clearMessage)
+
+        # Reihenfolge: erst die Taetigkeit (mit dem Pfad), dann der Balken.
         self._activity = QLabel("")
         self._activity.setFixedWidth(ACTIVITY_WIDTH)
         self.addPermanentWidget(self._activity)
 
         self._progress = QProgressBar()
         self._progress.setMaximumWidth(180)
+        self._progress.setMaximumHeight(10)
         self._progress.setTextVisible(False)
         self._progress.hide()
         self.addPermanentWidget(self._progress)
@@ -81,19 +101,50 @@ class StatusBar(QStatusBar):
         self._nas = QLabel("")
         self.addPermanentWidget(self._nas)
 
-        self._problems = QPushButton("Keine Probleme")
-        self._problems.setFlat(True)
+        self._problems = StatusButton("Keine Probleme")
+        self._problems.setToolTip("Problemliste oeffnen")
         self._problems.clicked.connect(self.problems_requested.emit)
         self.addPermanentWidget(self._problems)
 
     def set_palette_colors(self, palette: Palette) -> None:
         self._palette = palette
 
+    # Meldungen ---------------------------------------------------------------
+
+    def showMessage(self, text: str, timeout: int = 0, level: str = "info") -> None:  # noqa: N802
+        """Wie QStatusBar.showMessage, aber in der Meldungszeile der Sammlung.
+
+        `level` ist "info", "warning" oder "error". Nach `timeout`
+        Millisekunden steht wieder die Herkunft da.
+        """
+        self._message = str(text)
+        self._line.show_message(self._message, level)
+        if timeout > 0:
+            self._message_timer.start(int(timeout))
+        else:
+            self._message_timer.stop()
+
+    def currentMessage(self) -> str:  # noqa: N802 - Qt-Namensschema
+        return self._message
+
+    def clearMessage(self) -> None:  # noqa: N802 - Qt-Namensschema
+        self._message = ""
+        self._message_timer.stop()
+        self._line.setText(self._origin)
+
+    def message_line(self) -> MessageLine:
+        return self._line
+
     # Anzeige ------------------------------------------------------------------
 
     def set_origin(self, text: str) -> None:
         """Herkunft der aktuellen Ergebnisse im Thumbnail Explorer."""
-        self._origin.setText(text)
+        self._origin = text
+        if not self._message:
+            self._line.setText(text)
+
+    def origin(self) -> str:
+        return self._origin
 
     def set_activity(self, active_jobs: int, text: str) -> None:
         if active_jobs <= 0:
@@ -121,17 +172,17 @@ class StatusBar(QStatusBar):
         unreachable = [root for root, state in status.nas.items() if state == "open"]
         if unreachable:
             self._nas.setText("NAS: " + str(len(unreachable)) + " nicht erreichbar")
-            self._nas.setStyleSheet("color: " + self._palette.error.name())
+            tinted(self._nas, QPalette.ColorRole.WindowText, self._palette.error)
         elif status.nas:
             self._nas.setText("NAS: erreichbar")
-            self._nas.setStyleSheet("")
+            tinted(self._nas, QPalette.ColorRole.WindowText, None)
         else:
             self._nas.setText("")
 
         total = status.warnings + status.errors
         if total == 0:
             self._problems.setText("Keine Probleme")
-            self._problems.setStyleSheet("")
+            tinted(self._problems, QPalette.ColorRole.ButtonText, None)
             return
         parts = []
         if status.errors:
@@ -140,4 +191,4 @@ class StatusBar(QStatusBar):
             parts.append(str(status.warnings) + " Warnungen")
         self._problems.setText(", ".join(parts))
         colour = self._palette.error if status.errors else self._palette.warning
-        self._problems.setStyleSheet("color: " + colour.name())
+        tinted(self._problems, QPalette.ColorRole.ButtonText, colour)

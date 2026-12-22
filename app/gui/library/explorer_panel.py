@@ -21,10 +21,12 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
+from app.gui.common.controls import Dropdown
+
 from app.dto.models import ImageItem, ResultSet
 from app.gui.library.thumbnail_model import ThumbnailModel
 from app.gui.library.thumbnail_view import ThumbnailView
-from app.gui.theme import Palette
+from app.gui.colors import Palette
 from app.services.selection_service import SelectionService
 
 
@@ -58,7 +60,7 @@ class ExplorerPanel(QWidget):
         # Sortierung. Die Reihenfolge, in der die Datenbank liefert, ist fuer
         # den Betrachter willkuerlich; bei tausend Bildern in einem Ordner ist
         # "neueste zuerst" oft das, was man sucht.
-        self._sort = QComboBox()
+        self._sort = Dropdown()
         self._sort.addItems([label for label, _f, _d in ThumbnailModel.SORT_ORDERS])
         self._sort.setToolTip("Sortierung der angezeigten Bilder")
         self._sort.currentIndexChanged.connect(self._on_sort)
@@ -67,7 +69,9 @@ class ExplorerPanel(QWidget):
         kopf.setContentsMargins(0, 0, 0, 0)
         kopf.setSpacing(6)
         kopf.addWidget(self._origin, 1)
-        kopf.addWidget(QLabel("Sortierung:"))
+        if not show_origin:
+            kopf.addStretch(1)
+        kopf.addWidget(QLabel("Sortierung"))
         kopf.addWidget(self._sort)
 
         layout = QVBoxLayout(self)

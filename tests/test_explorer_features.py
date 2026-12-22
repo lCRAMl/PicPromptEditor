@@ -14,7 +14,7 @@ from app.gui.library.thumbnail_model import ThumbnailModel
 from app.gui.library.thumbnail_view import ThumbnailView
 from app.gui.resources import asset_path, missing_assets
 from app.gui.status.status_bar import ACTIVITY_WIDTH, StatusBar
-from app.gui.theme import _DARK, _LIGHT
+from app.gui.colors import DARK, LIGHT
 from app.services.selection_service import SelectionService
 
 
@@ -43,7 +43,7 @@ class TestStatusleiste:
     @pytest.fixture
     def leiste(self, qapp):
         fenster = QMainWindow()
-        bar = StatusBar(_LIGHT)
+        bar = StatusBar(LIGHT)
         fenster.setStatusBar(bar)
         fenster.resize(1400, 700)
         fenster.show()
@@ -145,47 +145,34 @@ class TestSortierung:
 
 
 class TestPromptsymbol:
-    """Das Symbol kommt aus dem mitgelieferten VS-Code-Iconset."""
+    """Das Symbol zeichnet der Delegate selbst - das VS-Code-Iconset ist entfallen."""
 
-    def test_beide_fassungen_liegen_im_paket(self) -> None:
-        from pathlib import Path
-
-        from app.gui import icons
+    def test_keine_symboldateien_mehr_noetig(self) -> None:
+        from app.gui.resources import REQUIRED
 
         assert missing_assets() == []
-        for dunkel in (True, False):
-            # icon_file() liefert bereits einen vollstaendigen Pfad.
-            assert Path(icons.icon_file(icons.PROMPT_ICON, dunkel)).is_file()
+        assert not any(name.endswith(".svg") for name in REQUIRED)
 
     def test_symbol_wird_geladen(self, qapp) -> None:
-        delegate = ThumbnailDelegate(_LIGHT, 256)
+        delegate = ThumbnailDelegate(LIGHT, 256)
         assert not delegate._prompt_icon(18).isNull()
 
-    def test_hell_und_dunkel_sind_verschiedene_dateien(self, qapp) -> None:
-        """Sonst steht im Dunkelmodus schwarz auf schwarz."""
-        from app.gui import icons
-
-        assert icons.icon_file(icons.PROMPT_ICON, True) != icons.icon_file(
-            icons.PROMPT_ICON, False
-        )
-        hell = ThumbnailDelegate(_LIGHT, 256)._prompt_icon(24)
-        dunkel = ThumbnailDelegate(_DARK, 256)._prompt_icon(24)
+    def test_hell_und_dunkel_sehen_verschieden_aus(self, qapp) -> None:
+        """Sonst steht das Blatt im Dunkelmodus genauso hell wie im hellen."""
+        hell = ThumbnailDelegate(LIGHT, 256)._prompt_icon(24)
+        dunkel = ThumbnailDelegate(DARK, 256)._prompt_icon(24)
         assert hell.toImage() != dunkel.toImage(), (
             "Beide Schemata bekommen dasselbe Bild"
         )
 
     def test_in_der_zielgroesse_gerendert(self, qapp) -> None:
-        """Der Grund fuer SVG: kein Verkleinern aus 512 Bildpunkten.
-
-        Ein gerendertes Symbol hat genau die angeforderte Kantenlaenge - nicht
-        die naechstbeste, die beim Skalieren mit Seitenverhaeltnis herauskommt.
-        """
-        delegate = ThumbnailDelegate(_LIGHT, 256)
+        """In der Zielgroesse gezeichnet, nicht aus einer grossen Fassung verkleinert."""
+        delegate = ThumbnailDelegate(LIGHT, 256)
         for kante in (14, 18, 23, 32):
             assert delegate._prompt_icon(kante).width() == kante
 
     def test_groesse_folgt_der_kachel_und_bleibt_im_rahmen(self, qapp) -> None:
-        delegate = ThumbnailDelegate(_LIGHT, 256)
+        delegate = ThumbnailDelegate(LIGHT, 256)
         klein = delegate._prompt_icon(max(MIN_BADGE, min(MAX_BADGE, 128 // 8)))
         gross = delegate._prompt_icon(max(MIN_BADGE, min(MAX_BADGE, 512 // 8)))
         assert MIN_BADGE <= klein.width() <= MAX_BADGE
@@ -193,20 +180,18 @@ class TestPromptsymbol:
         assert gross.width() >= klein.width()
 
     def test_jede_groesse_nur_einmal_gerendert(self, qapp) -> None:
-        delegate = ThumbnailDelegate(_LIGHT, 256)
+        delegate = ThumbnailDelegate(LIGHT, 256)
         erst = delegate._prompt_icon(20)
         nochmal = delegate._prompt_icon(20)
         assert erst is nochmal, "Das Symbol wird bei jedem Zeichnen neu gerendert"
 
-    def test_fehlendes_symbol_bricht_das_zeichnen_nicht_ab(self, qapp) -> None:
-        from app.gui import icons
-
-        icons.clear_cache()
-        try:
-            leer = icons.render("gibt-es-nicht", 18, True)
-            assert leer.isNull(), "Ein fehlendes Symbol muss leer sein, nicht werfen"
-        finally:
-            icons.clear_cache()
+    def test_symbol_ist_nicht_leer(self, qapp) -> None:
+        bild = ThumbnailDelegate(DARK, 256)._prompt_icon(18).toImage()
+        deckend = sum(
+            1 for x in range(bild.width()) for y in range(bild.height())
+            if bild.pixelColor(x, y).alpha() > 0
+        )
+        assert deckend > 18 * 18 // 5, "Das Blatt fehlt"
 
     def test_kein_kreuz_mehr(self) -> None:
         import app.gui.library.delegate as delegate
@@ -218,7 +203,7 @@ class TestPromptsymbol:
 class TestEinrasten:
     @pytest.fixture
     def ansicht(self, qapp):
-        view = ThumbnailView(_LIGHT, SelectionService())
+        view = ThumbnailView(LIGHT, SelectionService())
         view.thumbnail_model.set_results(
             ResultSet(items=[make_item(i, "p%d.jpg" % i) for i in range(200)], origin="t")
         )

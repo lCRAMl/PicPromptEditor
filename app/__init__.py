@@ -26,10 +26,16 @@ APP_NAME = "PicPromptEditor"
 __version__ = SOURCE_VERSION
 BUILD_TIME = ""
 COMMIT = ""
+COMMIT_URL = ""
 
 try:  # pragma: no cover - haengt davon ab, ob gebaut wurde
     from build_version import BUILD_TIME, COMMIT  # type: ignore[no-redef]
     from build_version import VERSION as __version__  # type: ignore[no-redef]
+except ImportError:
+    pass
+
+try:  # pragma: no cover - aeltere build_version.py kennt die Adresse noch nicht
+    from build_version import COMMIT_URL  # type: ignore[no-redef]
 except ImportError:
     pass
 

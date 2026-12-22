@@ -32,7 +32,6 @@ from __future__ import annotations
 from PyQt6.QtCore import Qt, QTimer, pyqtSignal
 from PyQt6.QtGui import QPixmap
 from PyQt6.QtWidgets import (
-    QComboBox,
     QFrame,
     QHBoxLayout,
     QHeaderView,
@@ -46,8 +45,9 @@ from PyQt6.QtWidgets import (
 
 from app.analysis.evolution import EvolutionNode, EvolutionTree
 from app.dto.models import ImageItem
+from app.gui.common.controls import Dropdown, halo_scrollbars
 from app.gui.common.preview import PreviewController
-from app.gui.theme import Palette
+from app.gui.colors import Palette
 from app.jobs.scan_jobs import QueryJob
 
 NODE_ROLE = int(Qt.ItemDataRole.UserRole) + 1
@@ -108,7 +108,7 @@ class EvolutionTab(QWidget):
 
         # Auswahl der Familie. Ohne sie kommt man nur ueber ein Bild aus der
         # Zielfamilie dorthin - man muesste also schon wissen, wo man hinwill.
-        self._family = QComboBox()
+        self._family = Dropdown()
         self._family.setMinimumWidth(320)
         self._family.currentIndexChanged.connect(self._on_family_chosen)
 
@@ -122,6 +122,7 @@ class EvolutionTab(QWidget):
         self._family_row.setLayout(familien)
 
         self._view = QTreeWidget()
+        halo_scrollbars(self._view, horizontal=True)
         self._view.setColumnCount(4)
         self._view.setHeaderLabels(["Prompt", "Aenderung", "Bilder", "Naehe"])
         self._view.setUniformRowHeights(True)

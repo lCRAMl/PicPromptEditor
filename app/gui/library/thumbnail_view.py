@@ -29,7 +29,8 @@ from PyQt6.QtWidgets import (
 from app.dto.models import ImageItem
 from app.gui.library.delegate import ThumbnailDelegate
 from app.gui.library.thumbnail_model import ITEM_ROLE, ThumbnailModel
-from app.gui.theme import Palette
+from app.gui.colors import Palette
+from app.gui.common.controls import halo_scrollbars
 from app.services.selection_service import SelectionService
 
 MIN_TILE = 64
@@ -69,6 +70,9 @@ class ThumbnailView(QListView):
         self.setLayoutMode(QListView.LayoutMode.Batched)
         self.setBatchSize(200)
         self.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
+        # Die Bildlaufleiste aus QtControlsPyRS - VOR dem Verbinden mit
+        # valueChanged unten, sonst hinge das Nachladen an der alten Leiste.
+        halo_scrollbars(self)
         self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         # Der senkrechte Rollbalken bleibt IMMER stehen, auch wenn er nichts zu
         # rollen hat. Das ist keine Geschmacksfrage, sondern Voraussetzung fuer
