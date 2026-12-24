@@ -307,6 +307,7 @@ def collapse_versions(tree: EvolutionTree) -> VersionGraph:
             added=tuple(head.added),
             removed=tuple(head.removed),
             changed=tuple(tuple(pair) for pair in head.changed),
+            parent_prompt=head.parent_id,
         )
 
     graph.root = owner.get(tree.root_id, tree.root_id)

@@ -240,7 +240,7 @@ class EvolutionTab(QWidget):
         # Was diese Version gegenueber ihrer Elternversion aendert, faerbt der
         # Editor ein.
         self._preview.set_change_tokens(version.added, [new for _old, new in version.changed])
-        self._load_preview(version.newest_image_id)
+        self._load_preview(version.newest_image_id, parent_prompt=version.parent_prompt)
 
     def _on_version_activated(self, key: int) -> None:
         version = self._graph.versions.get(key) if self._graph is not None else None
@@ -361,22 +361,27 @@ class EvolutionTab(QWidget):
 
     # Vorschau rechts ----------------------------------------------------------
 
-    def _load_preview(self, image_id: int) -> None:
+    def _load_preview(self, image_id: int, parent_prompt: int | None = None) -> None:
+        """Laedt das Bild und - fuer die entfernten Zeilen - den Text der Elternversion."""
         self._preview_request += 1
         request_id = self._preview_request
-        job = QueryJob(
-            lambda: self._images.items_for([image_id]),
-            self._app.reporter,
-            request_id=request_id,
-            title="Version wird geladen",
-        )
+
+        def load():
+            items = self._images.items_for([image_id])
+            parent_text = self._evolution.prompt_text(parent_prompt) if parent_prompt is not None else None
+            return items, parent_text
+
+        job = QueryJob(load, self._app.reporter, request_id=request_id, title="Version wird geladen")
         job.signals.result.connect(self._on_preview_item)
         self._app.jobs.submit(job)
 
     def _on_preview_item(self, _job_id: int, payload: object) -> None:
-        request_id, items = payload  # type: ignore[misc]
+        request_id, (items, parent_text) = payload  # type: ignore[misc]
         if request_id != self._preview_request or not items:
             return
+        # Vor show_item: der Prompt, der danach ankommt, wird mit diesem Text
+        # verglichen.
+        self._preview.set_change_parent(parent_text)
         self._preview.show_item(items[0])
 
     # Vorschaubilder im Graph --------------------------------------------------

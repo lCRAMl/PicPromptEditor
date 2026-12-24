@@ -30,8 +30,12 @@ mit der Familienuebersicht als Wurzel.
   (`distinctive_labels`), weil 146 von 449 Familien mit derselben Zeile beginnen.
 * Entfernt: QTreeWidget-Baum, Fenster beim Ueberfahren, Familien-Auswahlfeld,
   `EvolutionService.families()` und `available_clusters()`.
-* Offen: Entferntes im Prompt sichtbar machen (durchgestrichen, ohne Einfluss
-  auf Kopieren) - die Daten liegen je Version vor (`removed`, `changed`).
+* Entferntes sichtbar: der Editor schiebt die Zeilen der Elternversion, die im
+  Prompt fehlen, durchgestrichen an ihrer alten Stelle ein; bei einer
+  geaenderten Zeile steht die alte ueber der neuen (`app/gui/editor/ghosts.py`,
+  Zeilenvergleich der beiden Prompttexte). Kopieren, Ziehen, "Gesamten Prompt
+  kopieren" und die Segmentsuche lassen sie weg; die Segmentfarben werden um
+  sie herum verschoben. Legende mit Feld "entfernt".
 
 ## Stand: M11 abgeschlossen (22.12.2026)
 

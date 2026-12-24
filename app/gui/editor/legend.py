@@ -36,6 +36,7 @@ class ColorSwatch(QLabel):
         bold: bool = False,
         muted: QColor | None = None,
         border: QColor | None = None,
+        strike: bool = False,
     ) -> None:
         self._color = QColor(color)
         self._bold = bold
@@ -53,6 +54,8 @@ class ColorSwatch(QLabel):
             parts.append("font-weight: 600")
         if muted is not None:
             parts.append("color: " + QColor(muted).name())
+        if strike:
+            parts.append("text-decoration: line-through")
         self.setStyleSheet("; ".join(parts))
 
 
@@ -91,6 +94,15 @@ class HighlightLegend(QWidget):
         for swatch in (self._added, self._modified):
             swatch.setVisible(False)
             layout.addWidget(swatch)
+        # Nur wenn die Version etwas entfernt hat: die durchgestrichenen
+        # Zeilen stammen aus der Elternversion und gehoeren nicht zum Prompt.
+        self._removed = ColorSwatch("entfernt")
+        self._removed.setToolTip(
+            "Stand in der Elternversion und fehlt hier.\n"
+            "Wird nur angezeigt - Kopieren und Suchen lassen es weg."
+        )
+        self._removed.setVisible(False)
+        layout.addWidget(self._removed)
         layout.addStretch(1)
 
         self.set_palette_colors(palette)
@@ -106,6 +118,9 @@ class HighlightLegend(QWidget):
         self._negative.set_color(palette.segment_negative, border=rahmen)
         self._added.set_color(palette.diff_added, bold=True, border=rahmen)
         self._modified.set_color(palette.diff_changed, bold=True, border=rahmen)
+        self._removed.set_color(
+            palette.diff_removed, muted=palette.change_removed, border=rahmen, strike=True
+        )
         self._intro.setStyleSheet("color: " + QColor(palette.text_muted).name())
 
     def set_change_mode(self, active: bool) -> None:
@@ -114,6 +129,10 @@ class HighlightLegend(QWidget):
             swatch.setVisible(active)
         for swatch in (self._rare, self._common):
             swatch.setVisible(not active)
+
+    def set_removed_visible(self, visible: bool) -> None:
+        """Zeigt das Feld 'entfernt', solange der Editor entfernte Zeilen zeigt."""
+        self._removed.setVisible(visible)
 
     def set_threshold_hint(self, min_idf: float) -> None:
         """Nennt den Schwellwert, ab dem ein Segment als selten gilt."""

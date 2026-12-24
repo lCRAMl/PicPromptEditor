@@ -937,6 +937,16 @@ verschiedene Anfänge. `distinctive_labels` wählt je Ausgangsprompt die erste
 Zeile geringster Häufigkeit, gezählt in der auf 60 Zeichen gekürzten,
 sichtbaren Form: 396 Familien tragen damit einen Namen, den keine andere hat.
 
+**Entferntes steht im Editor, gehört aber nicht zum Prompt.** Was die
+Elternversion hatte und die gewählte nicht mehr, schiebt der Prompt-Editor
+durchgestrichen an seiner alten Stelle ein (`app/gui/editor/ghosts.py`). Die
+Stelle kommt aus einem Zeilenvergleich der beiden Prompttexte, nicht aus den
+Segment-Ids: die Ids sagen, was fehlt, aber nicht, wo es stand. Der Editor führt
+Buch über die eingeschobenen Blöcke; Kopieren und Ziehen
+(`createMimeDataFromSelection`), „Gesamten Prompt kopieren" und die
+Segmentsuche lassen sie weg, und die Segmentspannen werden um sie herum
+verschoben.
+
 ## 8. Caches
 
 | Cache | Ort | Invalidierung |

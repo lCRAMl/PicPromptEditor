@@ -98,7 +98,9 @@ tragen ein × zum Schließen.
 Der Tab **Evolution** zeigt links den Graph, rechts Bild und Prompt der gewählten Version.
 Ein Knoten ist eine Version: der geänderte Prompt samt allen unveränderten Läufen danach; das
 Bild ist das neueste, die Zahl am Stapel die Bildanzahl. Der Ring sagt, was sich gegenüber
-der Elternversion änderte: grün ergänzt, gelb geändert, rot entfernt. Geöffnet wird er über
+der Elternversion änderte: grün ergänzt, gelb geändert, rot entfernt. Im Prompt rechts steht
+Entferntes durchgestrichen an seiner alten Stelle, bei einer geänderten Zeile die alte über
+der neuen; Kopieren und Suchen lassen diese Zeilen weg. Geöffnet wird er über
 den Rechtsklick auf eine Kachel (dann ist deren Version gewählt) oder über **Analyse →
 Evolution: alle Familien**.
 

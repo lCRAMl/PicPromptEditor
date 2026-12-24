@@ -19,6 +19,7 @@ from PyQt6.QtGui import QPixmap
 from PyQt6.QtWidgets import QLabel, QVBoxLayout, QWidget
 
 from app.dto.models import ImageItem, PromptData
+from app.gui.editor.ghosts import removed_lines
 from app.gui.editor.highlighter import SegmentSpan
 from app.gui.editor.prompt_editor import PromptEditor
 from app.gui.image.image_view import ImageView
@@ -78,6 +79,8 @@ class PreviewController(QObject):
         self._item: ImageItem | None = None
         self._pixel_size: tuple[int, int] | None = None
         self._missing_prompt = False
+        #: Text der Elternversion im Evolution-Tab; sonst immer None.
+        self._parent_text: str | None = None
         self._prompt_request = 0
         self._image_request = 0
         self._stats_request = 0
@@ -102,6 +105,14 @@ class PreviewController(QObject):
         self.editor.set_change_tokens(added, changed)
         self.legend.set_change_mode(bool(added or changed))
 
+    def set_change_parent(self, text: str | None) -> None:
+        """Text der Elternversion: was dort stand und hier fehlt, zeigt der Editor.
+
+        Gilt fuer den naechsten Prompt, der hier ankommt - der Evolution-Tab
+        setzt ihn vor `show_item`. Alle anderen Vorschauen setzen ihn nie.
+        """
+        self._parent_text = text or None
+
     def set_palette_colors(self, palette) -> None:
         self.editor.set_palette_colors(palette)
         self.legend.set_palette_colors(palette)
@@ -114,6 +125,7 @@ class PreviewController(QObject):
 
     def clear(self) -> None:
         self._item = None
+        self._parent_text = None
         self._prompt_request = 0
         self._image_request = 0
         self._stats_request += 1
@@ -179,6 +191,11 @@ class PreviewController(QObject):
         if request_id != self._prompt_request:
             return  # Antwort auf eine Anfrage einer anderen Vorschau
         self.editor.show_prompt(prompt)
+        ghosts = []
+        if prompt is not None and self._parent_text:
+            ghosts = removed_lines(self._parent_text, prompt.text)
+            self.editor.set_removed_lines(ghosts)
+        self.legend.set_removed_visible(bool(ghosts))
         self._missing_prompt = prompt is None
         self._update_header()
         if prompt is not None:

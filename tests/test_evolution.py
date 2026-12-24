@@ -1031,3 +1031,43 @@ class TestEngeBlattreihe:
         assert fest[7][1] - fest[6][1] == 500.0
         assert eng[7][1] - eng[6][1] == 25.0, "zwei Radien plus Luft"
         assert eng[1][1] == (eng[2][1] + eng[7][1]) / 2
+
+
+class TestEntfernteZeilenImTab:
+    """Der Evolution-Tab zeigt, was die Elternversion hatte und hier fehlt."""
+
+    def test_version_zeigt_entferntes_ohne_es_zu_kopieren(self, qapp, app, monkeypatch) -> None:
+        from app.gui.main_window import MainWindow
+
+        build_trees(qapp, app)
+        # Die Testbibliothek ergaenzt nur. Damit es etwas Entferntes gibt,
+        # bekommt die Elternversion eine Zeile mehr, als p1 noch hat.
+        eltern = BASE + "Eine Zeile, die es nicht mehr gibt.\n" + WARM
+        monkeypatch.setattr(app.evolution_service, "prompt_text", lambda _prompt_id: eltern)
+
+        window = MainWindow(app)
+        try:
+            assert pump_until(qapp, lambda: window._folder_tree.count(), 20000)
+            window._show_evolution(
+                app.images.by_id(app.database.scalar("SELECT id FROM images ORDER BY filename LIMIT 1"))
+            )
+            assert pump_until(qapp, lambda: window._tab_manager.count() == 1, 20000)
+            tab = window._tab_manager.dynamic_widgets()[0]
+            graph = tab.graph
+            kind = graph.versions[graph.root].children[0]
+            tab.view.select(kind)
+
+            editor = tab._preview.editor
+            assert pump_until(qapp, lambda: editor.removed_line_count == 1, 20000)
+            assert "Eine Zeile, die es nicht mehr gibt." in editor.toPlainText()
+            assert "Eine Zeile, die es nicht mehr gibt." not in editor.prompt_text()
+            editor.selectAll()
+            assert "nicht mehr gibt" not in editor.createMimeDataFromSelection().text()
+            assert not tab._preview.legend._removed.isHidden()
+
+            # Der Ausgangsprompt hat keinen Elter - nichts Eingeschobenes.
+            tab.view.select(graph.root)
+            assert pump_until(qapp, lambda: editor.removed_line_count == 0 and editor.toPlainText(), 20000)
+            assert tab._preview.legend._removed.isHidden()
+        finally:
+            window.close()

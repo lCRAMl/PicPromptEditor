@@ -79,6 +79,10 @@ class EvolutionService(QObject):
     def images_for_prompts(self, prompt_ids) -> list[int]:
         return self._repo.images_for_prompts(list(prompt_ids))
 
+    def prompt_text(self, prompt_id: int) -> str | None:
+        """Volltext eines Prompts - etwa der Elternversion, fuer die entfernten Zeilen."""
+        return self._repo.prompt_texts([prompt_id]).get(prompt_id)
+
     def versions(self, tree) -> VersionGraph:
         """Der Baum als Versionsgraph: unveraenderte Laeufe zusammengefasst."""
         return collapse_versions(tree)

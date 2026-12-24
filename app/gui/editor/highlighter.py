@@ -55,6 +55,8 @@ class SegmentHighlighter(QSyntaxHighlighter):
         #: Token-Ids, die gegenueber dem Elternknoten neu bzw. geaendert sind.
         self._added: frozenset[int] = frozenset()
         self._changed: frozenset[int] = frozenset()
+        #: Bloecke mit entfernten Zeilen der Elternversion (siehe ghosts.py).
+        self._ghosts: frozenset[int] = frozenset()
 
     # Steuerung ----------------------------------------------------------------
 
@@ -70,12 +72,20 @@ class SegmentHighlighter(QSyntaxHighlighter):
         zeigte aber nicht WO. Genau das ist die Frage, derentwegen man den Baum
         aufmacht.
 
-        Entfernte Segmente lassen sich hier nicht zeigen: sie stehen im
-        Elternprompt, nicht in diesem. Dafuer ist die Vergleichsansicht da.
+        Entferntes steht nicht in diesem Prompt; der Editor schiebt es als
+        eigene Zeilen ein, und `set_ghost_blocks` streicht sie durch.
         """
         self._added = frozenset(added or ())
         self._changed = frozenset(changed or ())
         self.rehighlight()
+
+    def set_ghost_blocks(self, blocks) -> None:
+        """Diese Bloecke sind entfernte Zeilen: rot und durchgestrichen."""
+        self._ghosts = frozenset(blocks or ())
+        self.rehighlight()
+
+    def is_ghost_block(self, number: int) -> bool:
+        return number in self._ghosts
 
     def clear_spans(self) -> None:
         if self._spans:
@@ -108,6 +118,12 @@ class SegmentHighlighter(QSyntaxHighlighter):
     # Zeichnen -----------------------------------------------------------------
 
     def highlightBlock(self, text: str) -> None:  # noqa: N802 (Qt)
+        # Entfernte Zeilen zuerst und unabhaengig vom Schalter: sie sind keine
+        # Hervorhebung, sondern Teil der Auskunft, und ohne Kennzeichnung
+        # sahen sie aus wie Prompttext.
+        if self.currentBlock().blockNumber() in self._ghosts:
+            self.setFormat(0, len(text), self._ghost_format())
+            return
         if not self._enabled or not self._spans:
             return
 
@@ -123,6 +139,12 @@ class SegmentHighlighter(QSyntaxHighlighter):
             end = min(span.end, block_end) - block_start
             if end > start:
                 self.setFormat(start, end - start, self._format_for(span))
+
+    def _ghost_format(self) -> QTextCharFormat:
+        fmt = QTextCharFormat()
+        fmt.setForeground(QColor(self._palette.change_removed))
+        fmt.setFontStrikeOut(True)
+        return fmt
 
     def _format_for(self, span: SegmentSpan) -> QTextCharFormat:
         theme = self._palette

@@ -40,6 +40,9 @@ class EvolutionVersion:
     removed: tuple[int, ...] = ()
     changed: tuple[tuple[int, int], ...] = ()
     children: list[int] = field(default_factory=list)
+    #: Der Prompt, gegen den die Aenderung gerechnet wurde (Elter des ersten
+    #: Laufs im Baum). Aus seinem Text zeigt der Editor, was entfernt wurde.
+    parent_prompt: int | None = None
 
     @property
     def is_root(self) -> bool:
