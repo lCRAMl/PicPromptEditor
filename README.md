@@ -24,7 +24,7 @@ Entwickelt und kalibriert an einer echten Bibliothek mit rund 28.000 Bildern und
 | **Suchen** | Volltext über FTS5 sowie Suche nach einzelnen Prompt-Segmenten. Rechtsklick auf einen Satz im Editor findet jeden anderen Prompt, der ihn enthält. |
 | **Analysieren** | Prompts werden in Sätze zerlegt (nicht in Komma-Tags — das reale Format ist Langform-Prosa). Der Editor hebt hervor, was diesen Prompt von den anderen unterscheidet, und was bloß Textbaustein ist. |
 | **Vergleichen** | Zwei Prompts Zeile für Zeile in WinMerge-Darstellung, mit Wortverfeinerung, synchronem Scrollen und Übersichtsleiste. Einzelne Unterschiede lassen sich übernehmen. |
-| **Nachverfolgen** | Ähnliche Prompts werden zu Familien gruppiert; die Prompt Evolution zeigt die Familie als Stammbaum, dessen Knoten die **Änderung zum Elter** benennen. |
+| **Nachverfolgen** | Ähnliche Prompts werden zu Familien gruppiert; die Prompt Evolution zeigt eine Familie als **Bubble-Stammbaum** aus Versionen mit Vorschaubildern, deren Ring die **Änderung zum Elter** zeigt. Einstieg ist die Übersicht aller Familien. |
 | **Aushalten** | Ein NAS-Ausfall legt nichts lahm: Circuit-Breaker, aggregiertes Fehlerprotokoll, Problemliste in der Statusleiste. Kein Dialog, der den Betrieb unterbricht. |
 
 Die Oberfläche ist aus den Bedienelementen von
@@ -94,6 +94,21 @@ tragen ein × zum Schließen.
 | `F5` | Bibliothek abgleichen |
 | `Strg` + Mausrad im Raster | Kachelgröße ändern |
 | Mausrad in der Bildansicht | Zoom; Ziehen schwenkt |
+
+Der Tab **Evolution** zeigt links den Graph, rechts Bild und Prompt der gewählten Version.
+Ein Knoten ist eine Version: der geänderte Prompt samt allen unveränderten Läufen danach; das
+Bild ist das neueste, die Zahl am Stapel die Bildanzahl. Der Ring sagt, was sich gegenüber
+der Elternversion änderte: grün ergänzt, gelb geändert, rot entfernt. Geöffnet wird er über
+den Rechtsklick auf eine Kachel (dann ist deren Version gewählt) oder über **Analyse →
+Evolution: alle Familien**.
+
+| Aktion im Evolution-Tab | Wirkung |
+|---|---|
+| Klick auf eine Version | Bild und Prompt rechts, die Änderung im Prompt eingefärbt |
+| Doppelklick oder `Enter` | alle Bilder der Version in einem neuen Tab |
+| `←` `→` / `↑` `↓` | zum Elter oder ersten Kind / zu den Geschwistern |
+| Klick auf „Alle Familien“, `Esc` oder Suche | Übersicht aller Familien; ein Klick zoomt in eine hinein |
+| Mausrad, Ziehen, `+` `−` `0` | zoomen, verschieben, alles zeigen |
 
 ---
 

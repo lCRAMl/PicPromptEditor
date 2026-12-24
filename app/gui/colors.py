@@ -51,6 +51,12 @@ class Palette:
     diff_changed: QColor
     diff_added: QColor
     diff_removed: QColor
+    #: Kraeftige Gegenstuecke der drei Diff-Toene fuer Striche und Schrift:
+    #: die Ringe und Aenderungsmarken im Evolutionsgraphen. Die `diff_*`-Toene
+    #: sind Hintergruende und als Ring zu blass.
+    change_added: QColor
+    change_changed: QColor
+    change_removed: QColor
     warning: QColor
     error: QColor
     #: Die Signalfarbe der Halo-Widgets: Strich unter dem aktiven Tab,
@@ -100,6 +106,9 @@ DARK = Palette(
     diff_changed=QColor(90, 78, 30),
     diff_added=QColor(40, 84, 52),
     diff_removed=QColor(96, 42, 46),
+    change_added=QColor(0x3E, 0xCF, 0x8E),
+    change_changed=QColor(0xF0, 0xB4, 0x29),
+    change_removed=QColor(0xFF, 0x6B, 0x6B),
     warning=QColor(0xF0, 0xB4, 0x29),
     error=QColor(0xFF, 0x4D, 0x4D),
     accent=QColor(LIB_ACCENT),
@@ -138,6 +147,9 @@ LIGHT = Palette(
     diff_changed=QColor(255, 244, 179),
     diff_added=QColor(198, 239, 206),
     diff_removed=QColor(255, 199, 206),
+    change_added=QColor(0x1A, 0x9E, 0x5F),
+    change_changed=QColor(0xC2, 0x88, 0x00),
+    change_removed=QColor(0xD9, 0x30, 0x25),
     warning=QColor(176, 122, 0),
     error=QColor(0xD9, 0x30, 0x25),
     accent=QColor(0x3D, 0x6F, 0xE0),

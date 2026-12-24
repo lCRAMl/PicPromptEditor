@@ -857,7 +857,8 @@ Signatur, bei Gleichstand nach wenigsten Zusätzen.
 | Cache-Zugriff | `app/repositories/evolution_repo.py` |
 | Hintergrundlauf | `app/jobs/evolution_jobs.py` |
 | Service | `app/services/evolution_service.py` |
-| Darstellung | `app/gui/evolution/evolution_tab.py` |
+| Versionen und Familiennamen | `app/analysis/evolution.py` (`collapse_versions`, `distinctive_labels`), Typen in `app/dto/evolution.py` |
+| Darstellung | `app/gui/evolution/evolution_tab.py`, `graph_view.py`, `layout.py` |
 
 **Die Richtung kommt aus der Zeit.** Spezifikation 05 verlangt Evolutionsbäume,
 sagt aber nicht, woher die Eltern-Kind-Ordnung stammt: „Varianten entstehen durch
@@ -912,11 +913,29 @@ Mitgliedern, nicht bei Zehntausenden. Behalten werden die **jüngsten**: die
 aktuelle Entwicklung ist interessanter als ihre Vorgeschichte, und ein Baum mit
 tausend Knoten wäre ohnehin nicht lesbar.
 
-**Darstellung als `QTreeWidget`, nicht als gezeichnete Grafik.** Ein Baum ist
-genau das, was hier dargestellt wird; die Baumdarstellung ist keine Notlösung.
-Sie virtualisiert und bleibt bei fünfhundert Knoten flüssig, während eine
-`QGraphicsScene` Layout und Kollisionen selbst rechnen müsste. Auf- und
-Zuklappen, Tastaturnavigation und Sortierung gibt es geschenkt.
+**Darstellung als Graph aus Versionen (seit M12, Abweichung Nr. 43).** Der
+gespeicherte Baum hat einen Knoten je Prompt; in der echten Bibliothek waren
+74 % davon „unverändert", also weitere Läufe desselben Prompts, die als eigene
+Kinder am ersten Lauf hingen (Sterne mit bis zu 82 Kindern). `collapse_versions`
+fasst sie beim Laden zur **Version** ihres nächsten veränderten Vorfahren
+zusammen; aus 7.026 Knoten werden 1.804 Versionen, im Median 3 je Familie,
+höchstens 32. Die Datenbank bleibt, wie sie ist.
+
+Der Graph (`EvolutionGraphView`, selbst gezeichnet mit QPainter) legt die
+Versionen als Stammbaum von links (alt) nach rechts (neu): runde Vorschaubilder
+(das neueste Bild der Version), ein Ring für die Art der Änderung (grün
+ergänzt, gelb geändert, rot entfernt, blau der Ausgangsprompt), Stapel und Zahl
+für die Bildanzahl, Änderungsmarken an den Kanten. Die Wurzel des Graphen ist
+die **Übersicht aller Familien** als gepackte Blasen (Front-Chain-Packung wie
+d3.packSiblings, 15 ms für 449 Familien); sie ersetzt das frühere
+Auswahlfeld, im Familiengraph führt der Knoten „Alle Familien" dorthin. Es gibt
+nur einen Evolution-Tab.
+
+**Der Name einer Familie ist ihre seltenste Zeile, nicht ihr Anfang.** 146 der
+449 Familien beginnen mit derselben Überschriftszeile, es gab nur 77
+verschiedene Anfänge. `distinctive_labels` wählt je Ausgangsprompt die erste
+Zeile geringster Häufigkeit, gezählt in der auf 60 Zeichen gekürzten,
+sichtbaren Form: 396 Familien tragen damit einen Namen, den keine andere hat.
 
 ## 8. Caches
 
@@ -1359,7 +1378,7 @@ ein.** A gegen B ist eine andere Ansicht als B gegen A, weil „nur links" und
 | 25 | `04_`: Tokens sind Promptbestandteile | `tokens` haelt Saetze, Tags, Parameter und Ueberschriften, unterschieden ueber `kind` | im Prosaformat ist der Satz die wiederverwendete Einheit |
 | 26 | `05_`: Aehnlichkeit fuer jeden Prompt | nur fuer Repraesentanten je Textvariante, Ergebnis ausgedehnt | textgleiche Prompts sind fuer die Aehnlichkeit ununterscheidbar |
 | 27 | `05_`: inkrementelle Aktualisierung aller Analysen | Familien werden vollstaendig ausgetauscht | ein neuer Prompt kann zwei Familien verbinden; ein Teilupdate waere die haeufigste Quelle inkonsistenter Anzeigen |
-| 28 | `01_`: Evolution als Stammbaum oder Git-Branch | QTreeWidget statt gezeichneter Grafik | virtualisiert und bleibt bei fuenfhundert Knoten fluessig; Auf- und Zuklappen inklusive |
+| 28 | `01_`: Evolution als Stammbaum oder Git-Branch | QTreeWidget statt gezeichneter Grafik (abgeloest durch Nr. 43) | virtualisiert und bleibt bei fuenfhundert Knoten fluessig; Auf- und Zuklappen inklusive |
 | 29 | `01_`: Knoten zeigt repraesentativen Prompt | Knoten zeigt die AENDERUNG zum Elter | die erste Promptzeile ist in einer Familie meist ueberall gleich und als Beschriftung wertlos |
 | 30 | `01_`: Diff-Farben Gelb/Gruen/Rot | WinMerge-Schema, beide Seiten in derselben Blockfarbe | ausdruecklicher Wunsch; hinzugefuegt/entfernt zeigt der graue Platzhalter der Gegenseite, nicht die Farbe |
 | 31 | `01_`: Prompt-Editor durchgaengig schreibgeschuetzt | Rueckschreiben ueber die Uebernahme eines Difference Blocks | ein Vergleich, aus dem nichts folgen kann, halbiert seinen Nutzen; der Editor selbst bleibt gesperrt |
@@ -1374,6 +1393,7 @@ ein.** A gegen B ist eine andere Ansicht als B gegen A, weil „nur links" und
 | 40 | `11_`: Einstellungen in der Tabelle settings | Windows-Registry (HKCU\\Software\\PicPromptEditor), auch Bootstrap und Fensterzustand | ausdruecklicher Wunsch (M11). Nebenbei entfaellt der Zirkel der Bootstrap-Werte, und Einstellungen warten nie mehr auf den Datenbank-Schreibfaden |
 | 41 | `01_`: native Qt-Widgets, Aussehen wie Visual Studio | Bedienelemente aus QtControlsPyRS, kein Theme, kein Stylesheet | ausdruecklicher Wunsch (M11); ersetzt Nr. 34 bis 36 |
 | 42 | `01_`: Ordnerbaum, Editor und Bildansicht oben, Thumbnail Explorer darunter | Ordnerbaum links ueber die ganze Hoehe, Suche oben, Raster in der Mitte, Bild ueber Prompt rechts; dazu feste Tabs fuer neueste Prompt-Paare und Vorlagen | ausdruecklicher Wunsch (M11) |
+| 43 | `01_`: ein Knoten je Prompt, Stammbaum mit Familienauswahl | Graph aus Versionen (unveraenderte Laeufe zusammengefasst), Uebersicht aller Familien als Wurzel, ein einziger Evolution-Tab | ausdruecklicher Wunsch (M12); drei Viertel der Knoten waren Wiederholungen, und die Verzweigung war in der Liste nur an der Einrueckung zu erkennen |
 
 ---
 
@@ -1393,6 +1413,7 @@ ein.** A gegen B ist eine andere Ansicht als B gegen A, weil „nur links" und
 | **M9** ✅ | Vergleichsengine neu gebaut: Zeilenzuordnung, Difference Blocks, WinMerge-Darstellung | Spannen-Rückbildung entfällt |
 | **M10** ✅ | VS-Code-Aussehen, Akzentrahmen, SVG-Symbole, „Speichern unter" statt Rückschreiben | Farbtreue in beiden Modi |
 | **M11** ✅ | Oberfläche aus QtControlsPyRS (HaloFolderList, schließbare Halo-Tabs), Theme entfernt, Konfiguration in der Registry, Konfigurationsdialog neu, Splash und AUTOBUILD mit Overlay, Schema v3 | vier gemeldete Fehler behoben |
+| **M12** ✅ | Evolution als Bubble-Stammbaum: Versionen statt Prompt-Knoten, Familienübersicht als Wurzel, Familiennamen aus der seltensten Zeile | Struktur der echten Bibliothek (nur lesend ausgewertet) |
 
 i18n ist gestrichen: die Oberfläche ist durchgehend deutsch, `ui.language`
 wurde aus der Registry entfernt. Die dazugehörige Zeile in `settings` räumt der

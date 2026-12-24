@@ -47,33 +47,24 @@ class EvolutionRepository:
             # behandelt, als fehlte er, und beim naechsten Lauf neu gebaut.
             return None
 
-    def available_clusters(
-        self, algo_version: int, limit: int = 200
-    ) -> list[dict[str, int]]:
-        """Familien mit fertigem Baum, die groesste zuerst.
+    def all_trees(self, algo_version: int) -> list[EvolutionTree]:
+        """Alle gueltigen Baeume - Grundlage der Familienuebersicht.
 
-        Nur was tatsaechlich im Cache liegt - eine Auswahlliste, die Familien
-        anbietet, deren Baum erst gerechnet werden muesste, fuehrt beim
-        Umschalten ins Leere. `dirty = 0` und die Algorithmusversion sind
-        dieselben Bedingungen wie beim Lesen des Baums.
+        Eine Abfrage samt JSON-Auswertung; bei vierhundert Familien mit
+        siebentausend Knoten eine Sache von Millisekunden. Unbrauchbare
+        Eintraege fallen weg wie in `tree_for_cluster`.
         """
         rows = self._db.query(
-            "SELECT e.cluster_id AS cluster_id, e.node_count AS node_count,"
-            "       c.image_count AS image_count"
-            " FROM evolution_cache e"
-            " JOIN prompt_clusters c ON c.id = e.cluster_id"
-            " WHERE e.dirty = 0 AND e.algo_version = ?"
-            " ORDER BY e.node_count DESC, e.cluster_id ASC LIMIT ?",
-            (algo_version, limit),
+            "SELECT tree_json FROM evolution_cache WHERE dirty = 0 AND algo_version = ?",
+            (algo_version,),
         )
-        return [
-            {
-                "cluster_id": int(r["cluster_id"]),
-                "node_count": int(r["node_count"] or 0),
-                "image_count": int(r["image_count"] or 0),
-            }
-            for r in rows
-        ]
+        trees: list[EvolutionTree] = []
+        for row in rows:
+            try:
+                trees.append(EvolutionTree.from_json(row["tree_json"]))
+            except (ValueError, KeyError):
+                continue
+        return trees
 
     def cluster_for_prompt(self, prompt_id: int) -> int | None:
         return self._db.scalar(
@@ -166,12 +157,37 @@ class EvolutionRepository:
             found.update({r["id"]: r["token"] for r in rows})
         return found
 
+    def prompt_texts(self, prompt_ids: Sequence[int]) -> dict[int, str]:
+        """Volltexte mehrerer Prompts - fuer die Namen der Familien."""
+        found: dict[int, str] = {}
+        unique = list(dict.fromkeys(prompt_ids))
+        for start in range(0, len(unique), _CHUNK):
+            chunk = unique[start : start + _CHUNK]
+            placeholders = ",".join("?" * len(chunk))
+            rows = self._db.query(
+                "SELECT id, prompt_text FROM prompts WHERE id IN (" + placeholders + ")",
+                tuple(chunk),
+            )
+            found.update({r["id"]: r["prompt_text"] or "" for r in rows})
+        return found
+
     def images_for_prompt(self, prompt_id: int) -> list[int]:
-        rows = self._db.query(
-            "SELECT id FROM images WHERE prompt_id = ? AND is_present = 1 ORDER BY filename",
-            (prompt_id,),
-        )
-        return [r["id"] for r in rows]
+        return self.images_for_prompts([prompt_id])
+
+    def images_for_prompts(self, prompt_ids: Sequence[int]) -> list[int]:
+        """Alle Bilder mehrerer Prompts - etwa aller Laeufe einer Version."""
+        found: list[int] = []
+        unique = list(dict.fromkeys(prompt_ids))
+        for start in range(0, len(unique), _CHUNK):
+            chunk = unique[start : start + _CHUNK]
+            placeholders = ",".join("?" * len(chunk))
+            rows = self._db.query(
+                "SELECT id FROM images WHERE prompt_id IN (" + placeholders + ")"
+                " AND is_present = 1 ORDER BY filename",
+                tuple(chunk),
+            )
+            found.extend(r["id"] for r in rows)
+        return found
 
     def stale_clusters(self, algo_version: int) -> list[int]:
         """Familien ohne gueltigen Baum - der Arbeitsvorrat des Jobs."""

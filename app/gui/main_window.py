@@ -102,6 +102,9 @@ class MainWindow(QMainWindow):
         self._analysis = application.analysis_service
         self._compare = application.compare_service
         self._evolution = application.evolution_service
+        #: Prompt des Bildes, aus dem zuletzt die Evolution geoeffnet wurde -
+        #: seine Version ist im Graph gewaehlt, sobald der Baum da ist.
+        self._evolution_focus_prompt: int | None = None
         self._watch = application.watch_service
         self._nas_warned = False
 
@@ -346,6 +349,9 @@ class MainWindow(QMainWindow):
         cancel_evolution = QAction("Baumberechnung abbrechen", self)
         cancel_evolution.triggered.connect(self._evolution.cancel_build)
         analysis_menu.addAction(cancel_evolution)
+        self._action_evolution = QAction("Evolution: alle Familien", self)
+        self._action_evolution.triggered.connect(self._open_evolution_overview)
+        analysis_menu.addAction(self._action_evolution)
         analysis_menu.addSeparator()
         self._action_highlight = QAction("Segmente hervorheben", self)
         self._action_highlight.setCheckable(True)
@@ -742,37 +748,52 @@ class MainWindow(QMainWindow):
     # Evolution ----------------------------------------------------------------
 
     def _show_evolution(self, item) -> None:
-        """Oeffnet den Evolutionsbaum der Familie dieses Bildes.
+        """Zeigt die Familie dieses Bildes im Evolution-Tab.
 
         Es wird nicht gerechnet: liegt kein Baum vor, sagt der Dienst das, und
         der Benutzer entscheidet. Spezifikation 06 verbietet die Neuberechnung
-        beim Oeffnen ausdruecklich.
+        beim Oeffnen ausdruecklich. Im Graph ist dann die Version gewaehlt, zu
+        der das Bild gehoert.
         """
+        self._evolution_focus_prompt = getattr(item, "prompt_id", None)
         self._evolution.tree_for_image_async(item.id)
 
     def _on_tree_ready(self, _request_id: int, tree) -> None:
-        from app.gui.evolution.evolution_tab import EvolutionTab, evolution_key
+        tab = self._evolution_tab()
+        tab.show_tree(tree, focus_prompt=self._evolution_focus_prompt)
 
-        key = evolution_key(tree.cluster_id)
-        if self._tab_manager.focus(key):
-            return
+    def _open_evolution_overview(self) -> None:
+        """Analyse / Evolution: alle Familien - die Wurzel des Graphen."""
+        tab = self._evolution_tab()
+        if tab.graph is not None or tab.families is None:
+            tab.show_overview()
+
+    def _evolution_tab(self):
+        """Der eine Evolution-Tab; wird bei Bedarf angelegt und nach vorn geholt."""
+        from app.gui.evolution.evolution_tab import EVOLUTION_KEY, EvolutionTab
+
+        existing = self._tab_manager.widget_for(EVOLUTION_KEY)
+        if existing is not None:
+            self._tab_manager.focus(EVOLUTION_KEY)
+            return existing
         tab = EvolutionTab(
             self._app,
-            tree,
             self._colors.palette,
             font_size=self._settings.get_int("ui.editor_font_size"),
         )
         tab.context_action.connect(self._on_image_action)
-        tab.node_activated.connect(self._on_evolution_node)
-        self._tab_manager.open(tab, key, "Evolution: Familie " + str(tree.cluster_id))
+        tab.version_activated.connect(self._on_evolution_version)
+        tab.title_changed.connect(lambda title: self._tab_manager.rename(EVOLUTION_KEY, title))
+        self._tab_manager.open(tab, EVOLUTION_KEY, tab.title)
+        return tab
 
-    def _on_evolution_node(self, prompt_id: int, label: str) -> None:
-        """Doppelklick auf einen Knoten zeigt dessen Bilder im Kachelraster."""
-        image_ids = self._evolution.images_for_prompt(prompt_id)
+    def _on_evolution_version(self, prompt_ids: list, label: str) -> None:
+        """Doppelklick auf eine Version zeigt alle ihre Bilder im Kachelraster."""
+        image_ids = self._evolution.images_for_prompts(prompt_ids)
         if not image_ids:
-            self._status.showMessage("Zu diesem Knoten gibt es kein Bild", 4000)
+            self._status.showMessage("Zu dieser Version gibt es kein Bild", 4000)
             return
-        self._open_result_tab("node:" + str(prompt_id), label, image_ids)
+        self._open_result_tab("version:" + str(prompt_ids[0]), label, image_ids)
 
     def _on_tree_missing(self, message: str) -> None:
         self._status.showMessage(message, 8000)

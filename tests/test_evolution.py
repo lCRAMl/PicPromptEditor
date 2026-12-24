@@ -331,6 +331,8 @@ class TestEvolutionPersistence:
 
 
 class TestEvolutionTab:
+    """Der Evolution-Tab: ein Graph aus Versionen, die Familienuebersicht als Wurzel."""
+
     def _window(self, qapp, app):
         from app.gui.main_window import MainWindow
 
@@ -338,86 +340,64 @@ class TestEvolutionTab:
         assert pump_until(qapp, lambda: window._folder_tree.count(), 20000)
         return window
 
-    def test_tab_opens_with_the_tree(self, qapp, app) -> None:
+    def _first_image(self, app):
+        return app.images.by_id(
+            app.database.scalar("SELECT id FROM images ORDER BY filename LIMIT 1")
+        )
+
+    def _open(self, qapp, app, window):
+        window._show_evolution(self._first_image(app))
+        assert pump_until(qapp, lambda: window._tab_manager.count() == 1, 20000)
+        tab = window._tab_manager.dynamic_widgets()[0]
+        tab.view.animations = False
+        return tab
+
+    def test_tab_opens_with_the_graph(self, qapp, app) -> None:
+        from app.gui.evolution.evolution_tab import EVOLUTION_KEY
+
         build_trees(qapp, app)
         window = self._window(qapp, app)
         try:
-            item_id = app.database.scalar("SELECT id FROM images ORDER BY filename LIMIT 1")
-            item = app.images.by_id(item_id)
-            window._show_evolution(item)
-
-            assert pump_until(qapp, lambda: window._tab_manager.count() == 1, 20000)
-            tab = window._tab_manager.dynamic_widgets()[0]
-            assert tab.key.startswith("evolution:")
-            assert tab._view.topLevelItemCount() == 1, "genau eine Wurzel"
-            assert "Familie" in tab._header.text()
+            tab = self._open(qapp, app, window)
+            assert tab.key == EVOLUTION_KEY
+            assert tab.view.mode == "family"
+            graph = tab.graph
+            assert graph.size == 4, "vier Prompts, jeder mit einer Aenderung"
+            assert "Alle Familien" in tab.crumb_text
+            assert tab.title.startswith("Evolution: ")
+            # Das Bild war p0 - seine Version ist gewaehlt.
+            item = self._first_image(app)
+            assert item.prompt_id in graph.versions[tab.view.selected_key].members
         finally:
             window.close()
 
-    def test_tree_widget_mirrors_the_structure(self, qapp, app) -> None:
+    def test_one_tab_for_all_families(self, qapp, app) -> None:
         build_trees(qapp, app)
         window = self._window(qapp, app)
         try:
-            item = app.images.by_id(
-                app.database.scalar("SELECT id FROM images ORDER BY filename LIMIT 1")
-            )
-            window._show_evolution(item)
-            assert pump_until(qapp, lambda: window._tab_manager.count() == 1, 20000)
-
-            tab = window._tab_manager.dynamic_widgets()[0]
-            root = tab._view.topLevelItem(0)
-            depth = 0
-            current = root
-            while current.childCount():
-                current = current.child(0)
-                depth += 1
-            assert depth == tab._tree.depth
-            assert len(tab._items) == tab._tree.size
-        finally:
-            window.close()
-
-    def test_same_family_does_not_open_twice(self, qapp, app) -> None:
-        build_trees(qapp, app)
-        window = self._window(qapp, app)
-        try:
-            item = app.images.by_id(
-                app.database.scalar("SELECT id FROM images ORDER BY filename LIMIT 1")
-            )
-            window._show_evolution(item)
-            assert pump_until(qapp, lambda: window._tab_manager.count() == 1, 20000)
-            window._show_evolution(item)
+            self._open(qapp, app, window)
+            window._show_evolution(self._first_image(app))
             pump_until(qapp, lambda: False, 500)
             assert window._tab_manager.count() == 1
         finally:
             window.close()
 
-    def test_double_click_opens_the_node_images(self, qapp, app) -> None:
+    def test_double_click_opens_all_images_of_the_version(self, qapp, app) -> None:
         """Spezifikation 01: Doppelklick zeigt alle Bilder eines Knotens."""
         build_trees(qapp, app)
         window = self._window(qapp, app)
         try:
-            item = app.images.by_id(
-                app.database.scalar("SELECT id FROM images ORDER BY filename LIMIT 1")
-            )
-            window._show_evolution(item)
-            assert pump_until(qapp, lambda: window._tab_manager.count() == 1, 20000)
-
-            tab = window._tab_manager.dynamic_widgets()[0]
-            tab._on_double_click(tab._view.topLevelItem(0), 0)
-
+            tab = self._open(qapp, app, window)
+            tab.view.version_activated.emit(tab.graph.root)
             assert pump_until(qapp, lambda: window._tab_manager.count() == 2, 20000)
-            keys = window._tab_manager.keys()
-            assert any(key.startswith("node:") for key in keys)
+            assert any(key.startswith("version:") for key in window._tab_manager.keys())
         finally:
             window.close()
 
     def test_missing_tree_shows_a_hint(self, qapp, app) -> None:
         window = self._window(qapp, app)
         try:
-            item = app.images.by_id(
-                app.database.scalar("SELECT id FROM images ORDER BY filename LIMIT 1")
-            )
-            window._show_evolution(item)
+            window._show_evolution(self._first_image(app))
             assert pump_until(
                 qapp, lambda: "Evolutionsbaum" in window._status.currentMessage(), 20000
             )
@@ -425,21 +405,17 @@ class TestEvolutionTab:
         finally:
             window.close()
 
-    def test_node_tooltip_carries_context(self, qapp, app) -> None:
+    def test_version_tooltip_carries_context(self, qapp, app) -> None:
         """Spezifikation 01: Kontextinformationen per Mouseover."""
+        from app.gui.evolution.graph_view import EvolutionGraphView
+
         build_trees(qapp, app)
         window = self._window(qapp, app)
         try:
-            item = app.images.by_id(
-                app.database.scalar("SELECT id FROM images ORDER BY filename LIMIT 1")
-            )
-            window._show_evolution(item)
-            assert pump_until(qapp, lambda: window._tab_manager.count() == 1, 20000)
-
-            tab = window._tab_manager.dynamic_widgets()[0]
-            tooltip = tab._view.topLevelItem(0).toolTip(0)
+            tab = self._open(qapp, app, window)
+            tooltip = EvolutionGraphView.tooltip_for(tab.graph.versions[tab.graph.root])
             assert "Bilder:" in tooltip
-            assert "Erstellt:" in tooltip
+            assert "Entstanden:" in tooltip
             assert "Doppelklick" in tooltip
         finally:
             window.close()
@@ -460,6 +436,87 @@ class TestEvolutionTab:
             assert pump_until(
                 qapp, lambda: app.evolution_service.counts()["dirty"] >= 0, 5000
             )
+        finally:
+            window.close()
+
+    def test_menu_opens_the_overview(self, qapp, app) -> None:
+        build_trees(qapp, app)
+        window = self._window(qapp, app)
+        try:
+            window._action_evolution.trigger()
+            assert window._tab_manager.count() == 1
+            tab = window._tab_manager.dynamic_widgets()[0]
+            assert pump_until(qapp, lambda: tab.view.mode == "overview", 20000)
+            assert tab.title == "Evolution: Alle Familien"
+            labels = [family.label for family in tab.families]
+            assert any(label.startswith("A cinematic") for label in labels), (
+                "die Familie heisst nach dem Anfang ihres Ausgangsprompts"
+            )
+        finally:
+            window.close()
+
+    def test_all_families_node_leads_to_the_overview(self, qapp, app) -> None:
+        build_trees(qapp, app)
+        window = self._window(qapp, app)
+        try:
+            tab = self._open(qapp, app, window)
+            cluster = tab.graph.cluster_id
+            tab.view.click_node(tab.view._all)
+            assert pump_until(qapp, lambda: tab.view.mode == "overview", 20000)
+            assert tab.graph is None
+            assert cluster in [family.cluster_id for family in tab.families]
+        finally:
+            window.close()
+
+    def test_choosing_a_family_shows_its_graph(self, qapp, app) -> None:
+        build_trees(qapp, app)
+        window = self._window(qapp, app)
+        try:
+            window._action_evolution.trigger()
+            tab = window._tab_manager.dynamic_widgets()[0]
+            tab.view.animations = False
+            assert pump_until(qapp, lambda: tab.view.mode == "overview", 20000)
+            target = tab.families[0].cluster_id
+            tab.view.open_family(target)
+            assert tab.view.mode == "family"
+            assert tab.graph.cluster_id == target
+            assert tab.title != "Evolution: Alle Familien"
+        finally:
+            window.close()
+
+    def test_keyboard_walks_the_tree(self, qapp, app) -> None:
+        from PyQt6.QtCore import Qt
+        from PyQt6.QtTest import QTest
+
+        build_trees(qapp, app)
+        window = self._window(qapp, app)
+        try:
+            tab = self._open(qapp, app, window)
+            graph, view = tab.graph, tab.view
+            view.select(graph.root)
+            QTest.keyClick(view, Qt.Key.Key_Right)
+            child = view.selected_key
+            assert graph.versions[child].parent == graph.root
+            QTest.keyClick(view, Qt.Key.Key_Left)
+            assert view.selected_key == graph.root
+            QTest.keyClick(view, Qt.Key.Key_Escape)
+            assert pump_until(qapp, lambda: view.mode == "overview", 20000)
+        finally:
+            window.close()
+
+    def test_search_finds_and_opens_a_family(self, qapp, app) -> None:
+        build_trees(qapp, app)
+        window = self._window(qapp, app)
+        try:
+            window._action_evolution.trigger()
+            tab = window._tab_manager.dynamic_widgets()[0]
+            tab.view.animations = False
+            assert pump_until(qapp, lambda: tab.view.mode == "overview", 20000)
+            tab._search.setText("cinematic")
+            assert tab.view.best_match() is not None
+            tab._search.returnPressed.emit()
+            assert tab.view.mode == "family"
+            assert tab._search.text() == "", "die Suche ist nach dem Oeffnen leer"
         finally:
             window.close()
 
@@ -571,191 +628,406 @@ class TestAussagekraeftigeMeldungen:
         assert "keine Evolutionsdaten" not in stats.summary()
 
 
-class TestBaumUebersichtlich:
-    """Der Baum zeigt keine Vorschaubilder mehr in den Zeilen.
+class TestFamilienuebersicht:
+    """Die Uebersicht aller Familien - die Wurzel des Graphen, Ersatz fuer das Auswahlfeld."""
 
-    Gemeldet: "das macht den baum so gross". Ein Symbol von 64 Bildpunkten
-    vervierfacht die Zeilenhoehe; bei fuenfzig Knoten passt nichts mehr auf
-    den Schirm, und die Verzweigung - worum es hier geht - ist nicht mehr zu
-    ueberblicken.
-    """
-
-    def _tab(self, qapp, app):
-        from app.gui.evolution.evolution_tab import EvolutionTab
-        from app.gui.colors import LIGHT
-
+    def test_der_dienst_fasst_die_familien_zusammen(self, qapp, app) -> None:
         build_trees(qapp, app)
-        familien = app.evolution_service.families()
-        assert familien, "Ohne Baum ist der Test sinnlos"
-        baum = app.evolution_service.tree_for_cluster(familien[0]["cluster_id"])
-        return EvolutionTab(app, baum, LIGHT, font_size=10)
-
-    def test_keine_symbole_in_den_zeilen(self, qapp, app) -> None:
-        tab = self._tab(qapp, app)
-        try:
-            wurzel = tab._view.topLevelItem(0)
-            assert wurzel is not None
-            assert wurzel.icon(0).isNull(), "Die Zeile traegt wieder ein Bild"
-        finally:
-            tab.deleteLater()
-
-    def test_die_zeilen_bleiben_niedrig(self, qapp, app) -> None:
-        """Der eigentliche Pruefpunkt - nicht das Fehlen des Symbols, sondern
-        die Hoehe, die es verursacht hat."""
-        tab = self._tab(qapp, app)
-        tab.resize(900, 400)
-        tab.show()
-        qapp.processEvents()
-        try:
-            hoehe = tab._view.visualItemRect(tab._view.topLevelItem(0)).height()
-            assert 0 < hoehe <= 32, "Zeilenhoehe " + str(hoehe) + " px"
-        finally:
-            tab.close()
-            tab.deleteLater()
-
-    def test_das_bild_wartet_fuer_den_mouseover(self, qapp, app) -> None:
-        """Die Bilder werden weiterhin geladen - nur nicht in die Zeile gesetzt."""
-        tab = self._tab(qapp, app)
-        try:
-            assert hasattr(tab, "_thumbs")
-            assert hasattr(tab, "_hover")
-            # Ueberfahren einer Zeile merkt sich das Bild.
-            wurzel = tab._view.topLevelItem(0)
-            tab._on_item_entered(wurzel, 0)
-            knoten = wurzel.data(0, tab._view.model().index(0, 0).column() + 1)
-            assert tab._hover_image is not None or knoten is None
-        finally:
-            tab.deleteLater()
-
-    def test_die_promptspalte_bekommt_den_platz(self, qapp, app) -> None:
-        """Ab der zweiten Baumebene war die Beschriftung auf "unv..." gekuerzt.
-
-        Die Einrueckung frisst die Breite, und gerade die tiefen Knoten sind
-        die interessanten.
-        """
-        from PyQt6.QtWidgets import QHeaderView
-
-        tab = self._tab(qapp, app)
-        try:
-            # Geprueft wird die Zusage, nicht das Ergebnis in Bildpunkten: wie
-            # breit die Spalte tatsaechlich wird, haengt an der Fenstergroesse
-            # und am Trenner. Unter der Testplattform "offscreen" bekommt der
-            # Baum kaum Breite, und eine Pixelmessung pruefte dort die
-            # Umgebung statt der Einstellung.
-            kopf = tab._view.header()
-            assert kopf.sectionResizeMode(0) == QHeaderView.ResizeMode.Stretch, (
-                "Die Promptspalte nimmt sich nicht den freien Platz"
-            )
-            for spalte in range(1, 4):
-                assert kopf.sectionResizeMode(spalte) == (
-                    QHeaderView.ResizeMode.ResizeToContents
-                ), "Spalte " + str(spalte) + " nimmt mehr Platz als noetig"
-            assert not kopf.stretchLastSection(), (
-                "Sonst waechst die letzte Zahlenspalte statt der Beschriftung"
-            )
-        finally:
-            tab.deleteLater()
-
-    def test_die_promptspalte_waechst_mit_der_breite(self, qapp) -> None:
-        """Die Wirkung, geprueft ohne den Rest des Tabs.
-
-        Ein Baum mit genau derselben Kopfeinstellung, aber direkt bemessen -
-        so haengt der Test nicht am Trenner und nicht an der Plattform.
-        """
-        from PyQt6.QtWidgets import QHeaderView, QTreeWidget, QTreeWidgetItem
-
-        baum = QTreeWidget()
-        baum.setColumnCount(4)
-        baum.setHeaderLabels(["Prompt", "Aenderung", "Bilder", "Naehe"])
-        kopf = baum.header()
-        kopf.setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
-        for spalte in range(1, 4):
-            kopf.setSectionResizeMode(spalte, QHeaderView.ResizeMode.ResizeToContents)
-        kopf.setStretchLastSection(False)
-        QTreeWidgetItem(baum, ["Ein langer Prompttext", "unveraendert", "1", "1.00"])
-
-        baum.resize(800, 300)
-        baum.show()
-        qapp.processEvents()
-        try:
-            breiten = [baum.columnWidth(c) for c in range(4)]
-            assert breiten[0] > sum(breiten[1:]), (
-                "Die Beschriftung bekommt nicht den freien Platz: " + str(breiten)
-            )
-        finally:
-            baum.close()
-            baum.deleteLater()
-
-
-class TestFamilienauswahl:
-    """Ueber dem Baum steht ein Auswahlfeld mit den Familien.
-
-    Ohne das fuehrt der einzige Weg zu einer anderen Familie ueber ein Bild
-    aus ihr - man muss also schon wissen, wo man hinwill, um hinzukommen.
-    """
-
-    def test_der_dienst_kennt_die_familien(self, qapp, app) -> None:
-        build_trees(qapp, app)
-        familien = app.evolution_service.families()
+        familien = app.evolution_service.family_summaries()
         assert familien
-        for eintrag in familien:
-            assert "cluster_id" in eintrag and "node_count" in eintrag
+        familie = familien[0]
+        assert familie.version_count == 4
+        assert familie.prompt_count == 4
+        assert familie.image_count == 4
+        assert familie.newest_image_id is not None
+        assert familie.label.startswith("A cinematic")
 
     def test_nur_familien_mit_fertigem_baum(self, qapp, app) -> None:
-        """Eine Auswahl, die ins Leere fuehrt, ist schlimmer als keine."""
+        """Eine Uebersicht, die ins Leere fuehrt, ist schlimmer als keine."""
         build_trees(qapp, app)
-        for eintrag in app.evolution_service.families():
-            assert app.evolution_service.tree_for_cluster(eintrag["cluster_id"]) is not None
+        for familie in app.evolution_service.family_summaries():
+            assert app.evolution_service.tree_for_cluster(familie.cluster_id) is not None
 
-    def test_die_liste_ist_gefuellt_und_zeigt_die_offene_familie(
-        self, qapp, app
-    ) -> None:
-        from app.gui.evolution.evolution_tab import EvolutionTab
-        from app.gui.colors import LIGHT
+    def test_ohne_baeume_ist_die_uebersicht_leer(self, qapp, app) -> None:
+        assert app.evolution_service.family_summaries() == []
 
+    def test_das_neueste_bild_ist_das_der_juengsten_version(self, qapp, app) -> None:
         build_trees(qapp, app)
-        familien = app.evolution_service.families()
-        baum = app.evolution_service.tree_for_cluster(familien[0]["cluster_id"])
-        tab = EvolutionTab(app, baum, LIGHT, font_size=10)
-        try:
-            assert tab._family.count() >= 1
-            assert tab._family.currentData() == baum.cluster_id, (
-                "Die Auswahl zeigt eine andere Familie als der Baum darunter"
+        familie = app.evolution_service.family_summaries()[0]
+        juengstes = app.database.scalar(
+            "SELECT i.id FROM images i JOIN prompts p ON p.id = i.prompt_id"
+            " WHERE p.filename = 'p3.txt'"
+        )
+        assert familie.newest_image_id == juengstes
+
+    def test_bilder_aller_laeufe_einer_version(self, qapp, app) -> None:
+        build_trees(qapp, app)
+        prompts = [r["id"] for r in app.database.query("SELECT id FROM prompts ORDER BY id LIMIT 2")]
+        assert len(app.evolution_service.images_for_prompts(prompts)) == 2
+
+
+def _knoten(prompt_id, parent=None, t=0, image=None, count=1, added=(), removed=(), changed=(), label=""):
+    from app.analysis.evolution import EvolutionNode
+
+    return EvolutionNode(
+        prompt_id=prompt_id,
+        parent_id=parent,
+        depth=0,
+        modified_time=t,
+        label=label,
+        image_id=image,
+        image_count=count,
+        added=tuple(added),
+        removed=tuple(removed),
+        changed=tuple(changed),
+    )
+
+
+def kuenstlicher_baum():
+    """Wurzel 1, darunter:
+       2 (ergaenzt) mit den Wiederholungen 3, 4 und - als Wiederholung von 4 - 5,
+       6 (geaendert) an der Wiederholung 4 (gehoert damit zu Version 2),
+       7 (entfernt) direkt an der Wurzel, juenger als 2.
+    """
+    tree = EvolutionTree(cluster_id=9, root_id=1)
+    for node in (
+        _knoten(1, None, 10, 100, label="ein langer Ausgangsprompt"),
+        _knoten(2, 1, 20, 200, added=[11], label="ergaenzt: Regen"),
+        _knoten(3, 2, 30, 300),
+        _knoten(4, 2, 40, 400, count=2),
+        _knoten(5, 4, 50, 500),
+        _knoten(6, 4, 60, 600, changed=[(11, 12)], label="geaendert zu: Schnee"),
+        _knoten(7, 1, 25, 700, removed=[13], label="entfernt: Nebel"),
+    ):
+        tree.nodes[node.prompt_id] = node
+    for node in tree.nodes.values():
+        if node.parent_id is not None:
+            tree.nodes[node.parent_id].children.append(node.prompt_id)
+    return tree
+
+
+class TestVersionen:
+    """Unveraenderte Laeufe werden zur Version ihres veraenderten Vorfahren."""
+
+    def _graph(self):
+        from app.analysis.evolution import collapse_versions
+
+        return collapse_versions(kuenstlicher_baum())
+
+    def test_wiederholungen_verschwinden_als_knoten(self) -> None:
+        graph = self._graph()
+        assert sorted(graph.versions) == [1, 2, 6, 7]
+        assert graph.versions[2].members == (2, 3, 4, 5)
+
+    def test_wiederholung_einer_wiederholung(self) -> None:
+        """5 haengt an 4, 4 an 2 - beide gehoeren zu Version 2."""
+        assert 5 in self._graph().versions[2].members
+
+    def test_aenderung_an_einer_wiederholung_haengt_an_deren_version(self) -> None:
+        graph = self._graph()
+        assert graph.versions[6].parent == 2
+        assert graph.versions[6].depth == 2
+
+    def test_bilder_neueste_zuerst(self) -> None:
+        version = self._graph().versions[2]
+        assert version.image_ids == (500, 400, 300, 200)
+        assert version.newest_image_id == 500
+        assert version.image_count == 5, "Prompt 4 hat zwei Bilder"
+
+    def test_kinder_in_zeitlicher_folge(self) -> None:
+        assert self._graph().versions[1].children == [2, 7]
+
+    def test_aenderung_und_beschriftung_der_version(self) -> None:
+        graph = self._graph()
+        assert graph.versions[2].added == (11,)
+        assert graph.versions[6].changed == ((11, 12),)
+        assert graph.versions[7].removed == (13,)
+        assert graph.label == "ein langer Ausgangsprompt"
+
+    def test_zahlen_des_graphen(self) -> None:
+        graph = self._graph()
+        assert graph.size == 4
+        assert graph.depth == 2
+        assert graph.prompt_count == 7
+        assert graph.path_to_root(6) == [6, 2, 1]
+        assert graph.version_of_prompt(5).key == 2
+        assert graph.parent_of(6).key == 2
+
+    def test_uebersichtseintrag(self) -> None:
+        from app.analysis.evolution import summarize_family
+
+        summary = summarize_family(self._graph())
+        assert summary.cluster_id == 9
+        assert summary.version_count == 4
+        assert summary.prompt_count == 7
+        assert summary.newest_image_id == 600, "Version 6 ist die juengste"
+        assert summary.newest_time == 60
+
+    def test_leerer_baum(self) -> None:
+        from app.analysis.evolution import collapse_versions
+
+        graph = collapse_versions(EvolutionTree(cluster_id=1))
+        assert graph.size == 0 and graph.root is None
+
+
+class TestLayout:
+    def test_stammbaum_von_links_nach_rechts(self) -> None:
+        from app.analysis.evolution import collapse_versions
+        from app.gui.evolution.layout import tidy_positions
+
+        graph = collapse_versions(kuenstlicher_baum())
+        pos = tidy_positions(graph, 100.0, 50.0)
+        assert pos[1][0] == 0 and pos[2][0] == 100 and pos[6][0] == 200
+        # Blaetter in zeitlicher Folge untereinander: 6 (unter 2), dann 7.
+        assert pos[6][1] == 0 and pos[7][1] == 50
+        # Jede Version steht mittig vor ihren Kindern.
+        assert pos[2][1] == pos[6][1]
+        assert pos[1][1] == (pos[2][1] + pos[7][1]) / 2
+
+    def test_lange_kette_ohne_rekursionsgrenze(self) -> None:
+        from app.dto.evolution import EvolutionVersion, VersionGraph
+        from app.gui.evolution.layout import tidy_positions
+
+        graph = VersionGraph(cluster_id=1, root=0)
+        for key in range(3000):
+            graph.versions[key] = EvolutionVersion(
+                key=key, parent=key - 1 if key else None, depth=key, members=(key,),
+                image_ids=(), image_count=1, newest_image_id=None, first_time=key, last_time=key,
+                children=[key + 1] if key < 2999 else [],
             )
-            assert "Familie" in tab._family.currentText()
-        finally:
-            tab.deleteLater()
+        pos = tidy_positions(graph, 10.0, 10.0)
+        assert len(pos) == 3000 and pos[2999][0] == 29990
 
-    def test_umschalten_laedt_den_anderen_baum(self, qapp, app) -> None:
-        from app.gui.evolution.evolution_tab import EvolutionTab, evolution_key
+    def test_blasen_ueberlappen_nicht(self) -> None:
+        import math
+        import random
+
+        from app.gui.evolution.layout import pack_circles
+
+        rnd = random.Random(5)
+        radii = [rnd.uniform(8, 50) for _ in range(300)]
+        pos = pack_circles(radii, gap=3.0)
+        for i in range(len(pos)):
+            for j in range(i + 1, len(pos)):
+                assert math.dist(pos[i], pos[j]) >= radii[i] + radii[j] + 3.0 - 1e-3
+        # Die groessten liegen innen.
+        groesster = max(range(len(radii)), key=radii.__getitem__)
+        assert math.hypot(*pos[groesster]) < 200
+
+    def test_blasen_randfaelle(self) -> None:
+        from app.gui.evolution.layout import pack_circles
+
+        assert pack_circles([]) == []
+        assert pack_circles([5.0]) == [(0.0, 0.0)]
+        assert len(pack_circles([5.0, 7.0])) == 2
+
+
+class TestGraphView:
+    """Das Widget fuer sich, mit dem kuenstlichen Baum."""
+
+    def _view(self, qapp):
+        from app.analysis.evolution import collapse_versions
+        from app.gui.colors import DARK
+        from app.gui.evolution.graph_view import EvolutionGraphView
+
+        view = EvolutionGraphView(DARK)
+        view.animations = False
+        view.resize(900, 600)
+        graph = collapse_versions(kuenstlicher_baum())
+        view.show_graph(graph, grow=False)
+        return view, graph
+
+    def test_ohne_auswahl_ist_die_wurzel_gewaehlt(self, qapp) -> None:
+        view, graph = self._view(qapp)
+        assert view.selected_key == graph.root
+        assert view.mode == "family"
+
+    def test_klick_waehlt_doppelklick_oeffnet(self, qapp) -> None:
+        from PyQt6.QtCore import Qt
+        from PyQt6.QtTest import QTest
+
+        view, _graph = self._view(qapp)
+        gewaehlt, geoeffnet = [], []
+        view.version_selected.connect(gewaehlt.append)
+        view.version_activated.connect(geoeffnet.append)
+        punkt = view.node_screen_pos(7).toPoint()
+        QTest.mouseClick(view, Qt.MouseButton.LeftButton, pos=punkt)
+        assert gewaehlt == [7] and view.selected_key == 7
+        QTest.mouseDClick(view, Qt.MouseButton.LeftButton, pos=punkt)
+        assert geoeffnet == [7]
+
+    def test_ziehen_verschiebt_statt_zu_waehlen(self, qapp) -> None:
+        from PyQt6.QtCore import QPoint, Qt
+        from PyQt6.QtTest import QTest
+
+        view, graph = self._view(qapp)
+        gewaehlt = []
+        view.version_selected.connect(gewaehlt.append)
+        start = view.node_screen_pos(7).toPoint()
+        vorher = view.node_screen_pos(7)
+        QTest.mousePress(view, Qt.MouseButton.LeftButton, pos=start)
+        QTest.mouseMove(view, start + QPoint(60, 30))
+        QTest.mouseRelease(view, Qt.MouseButton.LeftButton, pos=start + QPoint(60, 30))
+        assert not gewaehlt
+        assert view.node_screen_pos(7) != vorher
+
+    def test_wandern_mit_pfeiltasten(self, qapp) -> None:
+        from PyQt6.QtCore import Qt
+        from PyQt6.QtTest import QTest
+
+        view, graph = self._view(qapp)
+        QTest.keyClick(view, Qt.Key.Key_Right)
+        assert view.selected_key == 2, "erstes Kind der Wurzel"
+        QTest.keyClick(view, Qt.Key.Key_Down)
+        assert view.selected_key == 7, "naechstes Geschwister"
+        QTest.keyClick(view, Qt.Key.Key_Up)
+        assert view.selected_key == 2
+        QTest.keyClick(view, Qt.Key.Key_Right)
+        assert view.selected_key == 6
+        QTest.keyClick(view, Qt.Key.Key_Left)
+        assert view.selected_key == 2
+
+    def test_escape_und_alle_familien_fuehren_zur_uebersicht(self, qapp) -> None:
+        from PyQt6.QtCore import Qt
+        from PyQt6.QtTest import QTest
+
+        view, _graph = self._view(qapp)
+        gerufen = []
+        view.overview_requested.connect(lambda: gerufen.append(True))
+        QTest.keyClick(view, Qt.Key.Key_Escape)
+        QTest.mouseClick(view, Qt.MouseButton.LeftButton, pos=view.node_screen_pos(-1).toPoint())
+        assert len(gerufen) == 2
+
+    def test_mausrad_zoomt(self, qapp) -> None:
+        from PyQt6.QtCore import QPoint, QPointF, Qt
+        from PyQt6.QtGui import QWheelEvent
+
+        view, _graph = self._view(qapp)
+        vorher = view.zoom
+        event = QWheelEvent(
+            QPointF(450, 300), QPointF(450, 300), QPoint(0, 0), QPoint(0, 120),
+            Qt.MouseButton.NoButton, Qt.KeyboardModifier.NoModifier, Qt.ScrollPhase.NoScrollPhase, False,
+        )
+        view.wheelEvent(event)
+        assert view.zoom > vorher
+
+    def test_uebersicht_filtern_und_oeffnen(self, qapp) -> None:
+        from app.dto.evolution import FamilySummary
+
+        view, _graph = self._view(qapp)
+        familien = [
+            FamilySummary(1, "Portrait im Regen", 3, 5, 12, None, 0),
+            FamilySummary(2, "Berge im Nebel", 2, 2, 40, None, 0),
+            FamilySummary(3, "Portrait am Meer", 1, 1, 30, None, 0),
+        ]
+        view.show_overview(familien)
+        assert view.mode == "overview"
+        view.set_filter("portrait")
+        assert view.best_match() == 3, "die groesste passende Familie"
+        gewaehlt = []
+        view.family_chosen.connect(gewaehlt.append)
+        view.open_family(3)
+        assert gewaehlt == [3]
+
+    def test_leere_uebersicht_erklaert_sich(self, qapp) -> None:
+        view, _graph = self._view(qapp)
+        view.show_overview([])
+        assert view.mode == "empty"
+        assert "berechnen" in view.message
+
+    def test_neue_bilder_ersetzen_den_zwischenspeicher(self, qapp) -> None:
+        from PyQt6.QtGui import QPixmap
+
+        view, _graph = self._view(qapp)
+        bild = QPixmap(32, 32)
+        view.add_pixmaps({500: bild})
+        assert view.has_pixmap(500)
+        view.grab()  # zeichnet und legt runde Fassungen an
+        assert any(key[0] == 500 for key in view._round)
+        view.add_pixmaps({500: QPixmap(16, 16)})
+        assert not any(key[0] == 500 for key in view._round)
+
+    def test_kurzform_der_beschriftung(self) -> None:
+        from app.gui.evolution.graph_view import change_text
+
+        assert change_text("ergaenzt: Regen") == "+ Regen"
+        assert change_text("geaendert zu: Schnee") == "~ Schnee"
+        assert change_text("entfernt: Nebel") == "− Nebel"
+        assert change_text("ein Ausgangsprompt") == "ein Ausgangsprompt"
+
+    def test_zeichnen_in_beiden_schemata(self, qapp) -> None:
         from app.gui.colors import LIGHT
 
-        build_trees(qapp, app)
-        familien = app.evolution_service.families()
-        if len(familien) < 2:
-            pytest.skip("Die Testbibliothek hat nur eine Familie mit Baum")
+        view, _graph = self._view(qapp)
+        assert not view.grab().isNull()
+        view.set_palette(LIGHT)
+        assert not view.grab().isNull()
 
-        baum = app.evolution_service.tree_for_cluster(familien[0]["cluster_id"])
-        tab = EvolutionTab(app, baum, LIGHT, font_size=10)
-        try:
-            ziel = familien[1]["cluster_id"]
-            tab._family.setCurrentIndex(tab._family.findData(ziel))
-            qapp.processEvents()
-            assert tab._tree.cluster_id == ziel
-            assert tab.key == evolution_key(ziel)
-        finally:
-            tab.deleteLater()
 
-    def test_das_fuellen_loest_kein_umschalten_aus(self, qapp, app) -> None:
-        """Ohne Sperre laedt das Fuellen der Liste sofort einen anderen Baum."""
-        from app.gui.evolution.evolution_tab import EvolutionTab
-        from app.gui.colors import LIGHT
+class TestFamiliennamen:
+    """Der Name einer Familie ist die erste Zeile, die sie unterscheidet.
 
-        build_trees(qapp, app)
-        familien = app.evolution_service.families()
-        baum = app.evolution_service.tree_for_cluster(familien[-1]["cluster_id"])
-        tab = EvolutionTab(app, baum, LIGHT, font_size=10)
-        try:
-            assert tab._tree.cluster_id == baum.cluster_id
-        finally:
-            tab.deleteLater()
+    In der echten Bibliothek beginnen 146 von 449 Familien mit derselben
+    Ueberschriftszeile; der blosse Anfang des Ausgangsprompts ergaebe Dutzende
+    gleich benannte Blasen.
+    """
+
+    def test_gemeinsame_kopfzeilen_werden_uebersprungen(self) -> None:
+        from app.analysis.evolution import distinctive_labels
+
+        kopf = "REFERENCE IMAGE LOCK (CRITICAL)\nUse the uploaded image as reference.\n"
+        texte = {key: kopf + "Motiv Nummer " + str(key) + "\nweitere Zeile\n" for key in range(1, 8)}
+        namen = distinctive_labels(texte)
+        assert namen == {key: "Motiv Nummer " + str(key) for key in range(1, 8)}
+
+    def test_ohne_seltene_zeile_bleibt_die_erste(self) -> None:
+        from app.analysis.evolution import distinctive_labels
+
+        texte = {key: "gleich\nauch gleich\n" for key in range(1, 6)}
+        assert set(distinctive_labels(texte).values()) == {"gleich"}
+
+    def test_die_seltenste_zeile_gewinnt(self) -> None:
+        """Eine Zeile, die zwei Familien teilen, verliert gegen eine eigene."""
+        from app.analysis.evolution import distinctive_labels
+
+        texte = {
+            1: "Kopf\nzu zweit geteilt\nnur bei eins\n",
+            2: "Kopf\nzu zweit geteilt\nnur bei zwei\n",
+            3: "Kopf\nganz anders hier\n",
+        }
+        assert distinctive_labels(texte) == {1: "nur bei eins", 2: "nur bei zwei", 3: "ganz anders hier"}
+
+    def test_kurze_zeilen_zaehlen_nicht_und_lange_werden_gekuerzt(self) -> None:
+        from app.analysis.evolution import distinctive_labels
+
+        namen = distinctive_labels({1: "ab\n" + "x" * 200}, limit=50)
+        assert len(namen[1]) == 50 and namen[1].endswith("…")
+        assert distinctive_labels({2: ""}) == {2: ""}
+
+    def test_der_ausgangsprompt_traegt_den_namen(self, qapp) -> None:
+        from app.analysis.evolution import collapse_versions
+        from app.gui.colors import DARK
+        from app.gui.evolution.graph_view import EvolutionGraphView
+
+        view = EvolutionGraphView(DARK)
+        view.animations = False
+        view.resize(900, 600)
+        graph = collapse_versions(kuenstlicher_baum())
+        view.show_graph(graph, grow=False)
+        assert view.version_label(graph.root) == "ein langer Ausgangsprompt"
+        view.set_root_label("Motiv im Regen")
+        assert view.version_label(graph.root) == "Motiv im Regen"
+        assert view.version_label(2) == "+ Regen", "nur die Wurzel bekommt den Namen"
+
+
+class TestEngeBlattreihe:
+    def test_blaetter_ruecken_nach_ihren_radien_zusammen(self) -> None:
+        from app.analysis.evolution import collapse_versions
+        from app.gui.evolution.layout import tidy_positions
+
+        graph = collapse_versions(kuenstlicher_baum())
+        fest = tidy_positions(graph, 100.0, 500.0)
+        eng = tidy_positions(graph, 100.0, 500.0, radius=lambda v: 10.0, gap=5.0)
+        assert fest[7][1] - fest[6][1] == 500.0
+        assert eng[7][1] - eng[6][1] == 25.0, "zwei Radien plus Luft"
+        assert eng[1][1] == (eng[2][1] + eng[7][1]) / 2

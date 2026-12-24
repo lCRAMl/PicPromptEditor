@@ -9,6 +9,30 @@ Alles Weitere steht hier und in [ARCHITECTURE.md](ARCHITECTURE.md).
 
 ---
 
+## Stand: M12 abgeschlossen (24.12.2026)
+
+**M12 - Evolution als Bubble-Stammbaum.** Entwurf und Auswahl ueber eine
+Vorschlagsseite mit fuenf Grundformen (2D und 3D); gewaehlt: Bubble-Stammbaum
+mit der Familienuebersicht als Wurzel.
+
+* `app/gui/evolution/graph_view.py`: selbst gezeichneter Graph. Familie von
+  links (alt) nach rechts (neu), runde Vorschaubilder (neuestes Bild der
+  Version), Ring fuer die Art der Aenderung, Stapel und Zahl fuer die
+  Bildanzahl, Bilderkranz ueber der gewaehlten Version, Knoten "Alle Familien"
+  links vor dem Ausgangsprompt. Klick waehlt, Doppelklick/Enter oeffnet alle
+  Bilder der Version, Pfeiltasten wandern, Mausrad zoomt, Escape zur Uebersicht.
+* Uebersicht aller Familien als gepackte Blasen (Groesse = Bildzahl), mit Suche;
+  ersetzt das Auswahlfeld. Nur noch EIN Evolution-Tab (Schluessel `evolution`),
+  zusaetzlich erreichbar ueber Analyse / Evolution: alle Familien.
+* Unveraenderte Laeufe werden beim Laden zur Version zusammengefasst
+  (`collapse_versions`), immer. Echte Bibliothek: 7.026 Knoten -> 1.804 Versionen.
+* Familienname: erste Zeile geringster Haeufigkeit im Ausgangsprompt
+  (`distinctive_labels`), weil 146 von 449 Familien mit derselben Zeile beginnen.
+* Entfernt: QTreeWidget-Baum, Fenster beim Ueberfahren, Familien-Auswahlfeld,
+  `EvolutionService.families()` und `available_clusters()`.
+* Offen: Entferntes im Prompt sichtbar machen (durchgestrichen, ohne Einfluss
+  auf Kopieren) - die Daten liegen je Version vor (`removed`, `changed`).
+
 ## Stand: M11 abgeschlossen (22.12.2026)
 
 **M11 - Oberflaeche aus QtControlsPyRS, Konfiguration in der Registry.**

@@ -27,6 +27,8 @@ import json
 from dataclasses import dataclass, field
 from typing import Callable, Sequence
 
+from app.dto.evolution import EvolutionVersion, FamilySummary, VersionGraph
+
 ALGO_VERSION = 1
 
 
@@ -240,6 +242,148 @@ def build_tree(
         parent_node.children.append(node.prompt_id)
 
     return tree
+
+
+def _unchanged(node: EvolutionNode) -> bool:
+    """Ein weiterer Lauf desselben Prompts: kein Elter-Unterschied."""
+    return node.parent_id is not None and not node.added and not node.removed and not node.changed
+
+
+def collapse_versions(tree: EvolutionTree) -> VersionGraph:
+    """Fasst unveraenderte Knoten zu Versionen zusammen.
+
+    In der echten Bibliothek sind drei Viertel aller Knoten unveraendert: der
+    Prompt lief noch einmal, mit gleichem Text. Der Baum haengt jeden dieser
+    Laeufe als eigenes Kind an den ersten - daher Sterne mit achtzig Kindern.
+    Eine Entwicklungsstufe ist so ein Lauf nicht; er ist ein weiteres Bild
+    derselben Version.
+
+    Ein unveraenderter Knoten gehoert zur Version seines naechsten Vorfahren,
+    der selbst eine Aenderung traegt (oder zur Wurzel). Die Tiefe wird neu
+    gezaehlt, die Kinder einer Version stehen in zeitlicher Folge.
+    """
+    graph = VersionGraph(cluster_id=tree.cluster_id, truncated=tree.truncated)
+    if tree.root_id is None or not tree.nodes:
+        return graph
+
+    owner: dict[int, int] = {}
+
+    def version_key(prompt_id: int) -> int:
+        chain: list[int] = []
+        current = prompt_id
+        while current not in owner:
+            node = tree.nodes.get(current)
+            if node is None or not _unchanged(node) or node.parent_id not in tree.nodes:
+                owner[current] = current
+                break
+            chain.append(current)
+            current = node.parent_id
+        key = owner[current]
+        for member in chain:
+            owner[member] = key
+        return key
+
+    grouped: dict[int, list[EvolutionNode]] = {}
+    for prompt_id in tree.nodes:
+        grouped.setdefault(version_key(prompt_id), []).append(tree.nodes[prompt_id])
+
+    for key, members in grouped.items():
+        head = tree.nodes[key]
+        members.sort(key=lambda node: (node.modified_time, node.prompt_id))
+        newest_first = sorted(members, key=lambda node: (node.modified_time, node.prompt_id), reverse=True)
+        image_ids = tuple(node.image_id for node in newest_first if node.image_id is not None)
+        graph.versions[key] = EvolutionVersion(
+            key=key,
+            parent=owner.get(head.parent_id) if head.parent_id is not None else None,
+            depth=0,
+            members=tuple(node.prompt_id for node in members),
+            image_ids=image_ids,
+            image_count=sum(max(node.image_count, 1 if node.image_id is not None else 0) for node in members),
+            newest_image_id=image_ids[0] if image_ids else None,
+            first_time=members[0].modified_time,
+            last_time=members[-1].modified_time,
+            similarity=head.similarity,
+            label=head.label,
+            added=tuple(head.added),
+            removed=tuple(head.removed),
+            changed=tuple(tuple(pair) for pair in head.changed),
+        )
+
+    graph.root = owner.get(tree.root_id, tree.root_id)
+    for version in graph.versions.values():
+        parent = graph.versions.get(version.parent) if version.parent is not None else None
+        if parent is not None:
+            parent.children.append(version.key)
+    for version in graph.versions.values():
+        version.children.sort(key=lambda key: (graph.versions[key].first_time, key))
+
+    # Tiefe von der Wurzel aus neu zaehlen - die des Prompt-Baums gilt nicht
+    # mehr, sobald Zwischenlaeufe weggefallen sind.
+    stack = [(graph.root, 0)]
+    while stack:
+        key, depth = stack.pop()
+        version = graph.versions.get(key)
+        if version is None:
+            continue
+        version.depth = depth
+        stack.extend((child, depth + 1) for child in version.children)
+    return graph
+
+
+def distinctive_labels(texts: dict[int, str], limit: int = 60) -> dict[int, str]:
+    """Je Text die erste Zeile, die ihn am besten von den uebrigen unterscheidet.
+
+    Gedacht fuer die Namen der Familien in der Uebersicht. Der Anfang des
+    Ausgangsprompts taugt dafuer nicht: in der echten Bibliothek beginnen 146
+    von 449 Familien mit derselben Ueberschriftszeile, und es gibt nur 77
+    verschiedene Anfaenge - die Prompts sind lange Vorlagen, die sich erst
+    weiter unten unterscheiden. Gewaehlt wird die erste Zeile mit der
+    geringsten Haeufigkeit unter allen Texten: meist eine, die nur in dieser
+    Familie steht.
+
+    Gezaehlt wird die gekuerzte Form, so wie sie spaeter zu lesen ist. Zwei
+    lange Zeilen mit gleichem Anfang waeren sonst verschieden, aber nach dem
+    Kuerzen gleich. Mit 60 Zeichen hatten 396 der 449 Familien einen Namen, den
+    keine andere traegt.
+    """
+
+    def shown(line: str) -> str:
+        return line if len(line) <= limit else line[: limit - 1] + "…"
+
+    lines_of = {
+        key: [shown(line.strip()) for line in (text or "").splitlines() if len(line.strip()) > 3]
+        for key, text in texts.items()
+    }
+    frequency: dict[str, int] = {}
+    for lines in lines_of.values():
+        for line in set(lines):
+            frequency[line] = frequency.get(line, 0) + 1
+    labels: dict[int, str] = {}
+    for key, lines in lines_of.items():
+        if not lines:
+            labels[key] = ""
+            continue
+        rarest = min(frequency[line] for line in lines)
+        labels[key] = next(line for line in lines if frequency[line] == rarest)
+    return labels
+
+
+def summarize_family(graph: VersionGraph, label: str | None = None) -> FamilySummary:
+    """Die Familie als ein Eintrag der Uebersicht; `label` ersetzt den Promptanfang."""
+    newest = max(
+        (v for v in graph.versions.values() if v.newest_image_id is not None),
+        key=lambda v: (v.last_time, v.key),
+        default=None,
+    )
+    return FamilySummary(
+        cluster_id=graph.cluster_id,
+        label=label if label else graph.label,
+        version_count=graph.size,
+        prompt_count=graph.prompt_count,
+        image_count=graph.image_count,
+        newest_image_id=newest.newest_image_id if newest is not None else None,
+        newest_time=max((v.last_time for v in graph.versions.values()), default=0),
+    )
 
 
 @dataclass

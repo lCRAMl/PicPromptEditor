@@ -14,8 +14,15 @@ from __future__ import annotations
 
 from PyQt6.QtCore import QObject, pyqtSignal
 
-from app.analysis.evolution import ALGO_VERSION, EvolutionStats
+from app.analysis.evolution import (
+    ALGO_VERSION,
+    EvolutionStats,
+    collapse_versions,
+    distinctive_labels,
+    summarize_family,
+)
 from app.core.errors import ErrorReporter
+from app.dto.evolution import FamilySummary, VersionGraph
 from app.jobs.evolution_jobs import EvolutionJob
 from app.jobs.job_manager import JobManager
 from app.jobs.scan_jobs import QueryJob
@@ -69,22 +76,37 @@ class EvolutionService(QObject):
     def images_for_prompt(self, prompt_id: int) -> list[int]:
         return self._repo.images_for_prompt(prompt_id)
 
+    def images_for_prompts(self, prompt_ids) -> list[int]:
+        return self._repo.images_for_prompts(list(prompt_ids))
+
+    def versions(self, tree) -> VersionGraph:
+        """Der Baum als Versionsgraph: unveraenderte Laeufe zusammengefasst."""
+        return collapse_versions(tree)
+
+    def family_summaries(self) -> list[FamilySummary]:
+        """Alle Familien mit fertigem Baum, fuer die Uebersicht.
+
+        Synchron und ohne Grenze. Der Aufrufer laesst es in einem Job laufen:
+        es sind alle Baeume samt JSON-Auswertung und die Texte der
+        Ausgangsprompts, auch wenn das bei der echten Bibliothek nur Bruchteile
+        einer Sekunde dauert. Familien mit nur einem Prompt fehlen, denn fuer
+        sie gibt es keinen Baum.
+
+        Der Name einer Familie ist die erste Zeile ihres Ausgangsprompts, die
+        sie von den anderen unterscheidet (`distinctive_labels`).
+        """
+        graphs = [collapse_versions(tree) for tree in self._repo.all_trees(ALGO_VERSION)]
+        roots = [graph.root for graph in graphs if graph.root is not None]
+        names = distinctive_labels(self._repo.prompt_texts(roots))
+        return [summarize_family(graph, names.get(graph.root)) for graph in graphs]
+
     def segment_texts(self, token_ids) -> dict[int, str]:
         return self._repo.segment_texts(list(token_ids))
-
-    def families(self, limit: int = 200) -> list[dict[str, int]]:
-        """Die Familien mit fertigem Baum - fuer die Auswahlliste.
-
-        Synchron: es ist eine einzelne Abfrage auf einen Index, und die Liste
-        wird beim Aufbau des Tabs genau einmal gebraucht. Ein Job dafuer waere
-        mehr Verwaltung als Arbeit.
-        """
-        return self._repo.available_clusters(ALGO_VERSION, limit)
 
     def tree_for_cluster(self, cluster_id: int):
         """Fertiger Baum einer Familie, oder None.
 
-        Synchron, weil der Aufrufer bereits einen Baum anzeigt und nur
+        Synchron, weil der Aufrufer aus der Uebersicht kommt und nur
         umschaltet - das Lesen ist eine Abfrage samt JSON-Auswertung, keine
         Rechnung. Der erste Baum eines Tabs kommt weiterhin ueber
         `tree_for_image_async`, denn dort haengt eine Kette aus drei Abfragen
