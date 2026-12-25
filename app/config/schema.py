@@ -386,7 +386,7 @@ _DEFS: tuple[SettingDef, ...] = (
                "Akzentfarbe: Strich unter dem aktiven Tab, Markierung im"
                " Ordnerbaum, Auswahl", scheme_colors),
 
-    # Splash (qt_splash, Video aus dem SplashScreenPython-Projekt), nur ueber
+    # Splash (qt_splash, Video in app/gui/assets/splashvid), nur ueber
     # Hilfe > Ueber. Schrift und Farben gelten fuer den Text, den der Splash
     # zur Laufzeit zeichnet; in der gebauten .exe steht er meist schon im
     # Video (AUTOBUILD).

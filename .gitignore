@@ -19,6 +19,9 @@ thumbnails/
 .vscode/
 .idea/
 
+# Splash-Video und -Projekt: zu gross fuer git, hergestellt mit SplashScreenStudio
+app/gui/assets/splashvid/
+
 # Vom Bau erzeugt
 build_version.py
 output/

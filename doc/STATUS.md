@@ -57,9 +57,9 @@ mit der Familienuebersicht als Wurzel.
   Tabelle (Schema v3).
 * Konfigurationsdialog neu auf `HaloDialog`, mit Seite "Pfade und Protokoll"
   (Bootstrap-Werte) und "Splash"; Einstellungen ohne Wirkung ausgeblendet.
-* Splash (`app/gui/splash.py`, Video `splash_ChristinaRicci.webp` aus
-  SplashScreenPython) nur unter Hilfe > Ueber, nicht beim Start; `AUTOBUILD.py` rechnet
-  den Text ins Video wie im APIImageGenerator.
+* Splash (`app/gui/splash.py`, Video `splash_ChristinaRicci.webp` in
+  `app/gui/assets/splashvid`) nur unter Hilfe > Ueber, nicht beim Start; `AUTOBUILD.py`
+  rechnet den Text mit SplashScreenStudio ins Video wie im APIImageGenerator.
 * Jedes Sortierfeld (Bibliothek, feste Tabs, Ergebnistabs) startet mit
   **"Neueste zuerst"** (Zeitstempel des Bildes, `ThumbnailModel.DEFAULT_SORT`).
   Das loest die fruehere Vorgabe "Wie geliefert" ab (M10, Punkt 16); die

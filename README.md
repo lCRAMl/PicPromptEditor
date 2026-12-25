@@ -47,11 +47,17 @@ pip install -r requirements-dev.txt    # zusätzlich pytest, PyInstaller, OpenCV
 ```
 
 Für die Arbeit an den beiden eigenen Bibliotheken werden sie editierbar aus den
-Nachbarprojekten installiert — das Splash-Video liegt in SplashScreenPython:
+Nachbarprojekten installiert; SplashScreenStudio braucht nur der Bau:
 
 ```
 pip install -e ..\QtControlsPyRS ..\SplashScreenPython
+pip install -e ..\SplashScreenStudio --no-deps
 ```
+
+Das Splash-Video `app\gui\assets\splashvid\splash_ChristinaRicci.webp` samt
+Splash-Projekt ist zu groß für git: In einem frischen Checkout dorthin kopieren
+(hergestellt mit [SplashScreenStudio](https://github.com/lCRAMl/SplashScreenStudio),
+dieselbe Fassung wie im APIImageGenerator).
 
 ```
 python -m app                   # Anwendung starten
@@ -196,7 +202,7 @@ festhält. Wer eine davon löscht, sollte den Docstring vorher lesen.
 python AUTOBUILD.py [--allow-no-overlay] [--version-only] [--keep-build]
 ```
 
-Rechnet den Text des Splash (Name, Version, Bauzeit, Commit) mit `qt_splash.bake` ins
+Rechnet den Text des Splash (Name, Version, Bauzeit, Commit) mit SplashScreenStudio ins
 Video `splash_ChristinaRicci.webp`, schreibt die Version nach `build_version.py`, baut mit
 PyInstaller eine einzelne `.exe` nach `output/` — mit Video, Splash-Projekt und Overlay — und
 legt eine Startmenü-Verknüpfung ohne Versionsnummer an, damit eine angeheftete Kachel jeden
@@ -283,7 +289,7 @@ Ausführlich in [doc/ARCHITECTURE.md](doc/ARCHITECTURE.md), Abschnitt 14.
   Programm hinzugekommen: `HaloFolderList` (der Ordnerbaum) und schließbare Reiter im
   `HaloTabWidget`. Die Bibliothek steht unter der GNU GPL v3; eine weitergegebene `.exe`
   fällt damit ebenfalls unter die GPL.
-* **SplashScreenPython** (`qt-splash`) — der Splash und das Einrechnen des Textes ins Video
-  beim Bau.
+* **SplashScreenPython** (`qt-splash`) — der Splash.
+* **SplashScreenStudio** (`splash-screen-studio`) — das Einrechnen des Textes ins Video beim Bau.
 
 Das frühere VS-Code-Theme samt Iconset (`app/gui/assets/themes/`) ist entfernt.

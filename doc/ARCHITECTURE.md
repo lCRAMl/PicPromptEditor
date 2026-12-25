@@ -1140,7 +1140,8 @@ Promptsymbol der Kacheln zeichnet der Delegate.
 
 **Splash.** `app/gui/splash.py` zeigt nur unter Hilfe > Ueber (F1), nicht
 beim Programmstart, den Splash aus SplashScreenPython mit dem Video
-`splash_ChristinaRicci.webp`; `AUTOBUILD.py` rechnet den Text ins Video.
+`splash_ChristinaRicci.webp` (in `app/gui/assets/splashvid`, nicht in git);
+`AUTOBUILD.py` rechnet den Text mit SplashScreenStudio ins Video.
 
 **Sprache.** Bezeichner im Code englisch, Oberflächentexte deutsch. Die in `11_`
 geforderten Sprachoptionen sind in M8 **gestrichen** worden: es gibt kein

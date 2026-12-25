@@ -11,9 +11,9 @@ numpy>=1.26           # Vektoroperationen der Similarity-Berechnung
 # (ab Version 0.5.0: HaloFolderList und schliessbare Reiter).
 qt-controls-pyrs @ git+https://github.com/lCRAMl/QtControlsPyRS.git
 
-# Splash unter Hilfe > Ueber. Das Video (splash_ChristinaRicci)
-# liegt im SplashScreenPython-Projekt (assets/splashvid), deshalb fuer die
-# Entwicklung editierbar installieren: pip install -e ..\SplashScreenPython
+# Splash unter Hilfe > Ueber. Das Video (splash_ChristinaRicci) liegt in
+# app/gui/assets/splashvid (nicht in git, siehe README). Fuer die Entwicklung
+# editierbar installieren: pip install -e ..\SplashScreenPython
 qt-splash @ git+https://github.com/lCRAMl/SplashScreenPython.git
 
 # Nicht benoetigt und bewusst nicht aufgenommen:

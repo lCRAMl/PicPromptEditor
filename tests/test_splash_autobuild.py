@@ -48,8 +48,8 @@ def plate(tmp_path):
     Image = pytest.importorskip("PIL.Image")
     pytest.importorskip("cv2")
     from qt_splash import SplashProject, SurfaceTrack, save_project
-    from qt_splash.bake import Look, TextSpec
-    from qt_splash.bake.settings import with_settings
+    from splash_studio.bake import Look, TextSpec
+    from splash_studio.bake.settings import with_settings
 
     size, plate_size, n = (320, 220), (220, 120), 4
     rng = np.random.default_rng(3)
@@ -79,13 +79,13 @@ def plate(tmp_path):
 
 
 class TestSplash:
-    def test_video_kommt_aus_dem_splash_projekt(self) -> None:
+    def test_video_liegt_bei_den_ressourcen(self) -> None:
         from qt_splash import project_path, sidecar_path
 
         path = splash_module.splash_video_path()
         assert path.name == "splash_ChristinaRicci.webp"
         assert path.parts[-3:-1] == ("assets", "splashvid")
-        assert path.exists(), "qt_splash muss editierbar aus SplashScreenPython installiert sein"
+        assert path.exists(), "Splash-Video fehlt in app/gui/assets/splashvid (nicht in git, siehe README)"
         assert project_path(path).name == splash_module.SPLASH_PROJECT_NAME
         assert sidecar_path(path).name == splash_module.SPLASH_TRACKING_NAME
 
@@ -277,13 +277,14 @@ class TestAutobuild:
         target = splash_module.BUNDLED_VIDEO_DIR
         for file in overlay:
             assert "--add-data=" + str(file) + os.pathsep + target in commands[0]
-        video = splash_module.SPLASH_VIDEO_DIR / splash_module.SPLASH_VIDEO_NAME
-        assert "--add-data=" + str(video) + os.pathsep + target in commands[0]
+        # Video und Projekt kommen mit app/gui/assets, nicht noch einmal einzeln
+        assert AUTOBUILD.ASSET_PATHS["app/gui/assets"] == "app/gui/assets"
+        assert not any(splash_module.SPLASH_VIDEO_NAME in part for part in commands[0])
         assert "--exclude-module=PySide6" in commands[0]
+        assert "--exclude-module=splash_studio" in commands[0]
 
-    def test_splash_projekt_vor_tracking(self, monkeypatch, tmp_path) -> None:
+    def test_fehlende_splash_dateien_werden_gemeldet(self, monkeypatch, tmp_path, capsys) -> None:
         monkeypatch.setattr(splash_module, "SPLASH_VIDEO_DIR", tmp_path)
-        video = tmp_path / splash_module.SPLASH_VIDEO_NAME
-        assert AUTOBUILD.splash_files() == [video, tmp_path / splash_module.SPLASH_TRACKING_NAME]
-        (tmp_path / splash_module.SPLASH_PROJECT_NAME).write_text("{}")
-        assert AUTOBUILD.splash_files() == [video, tmp_path / splash_module.SPLASH_PROJECT_NAME]
+        AUTOBUILD.check_splash_files()
+        out = capsys.readouterr().out
+        assert splash_module.SPLASH_VIDEO_NAME in out and splash_module.SPLASH_PROJECT_NAME in out

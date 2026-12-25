@@ -6,16 +6,16 @@ Ein Aufruf:
 
   1. Version bestimmen (aus Git, sonst aus app/__init__.py).
   2. Den Text des Splash (Programmname, Version, Bauzeit, Commit) ins Video
-     rechnen: qt_splash.bake legt ihn als Overlay auf die Flaeche aus dem
+     rechnen: SplashScreenStudio legt ihn als Overlay auf die Flaeche aus dem
      Splash-Projekt (splash_ChristinaRicci.splash.json, angelegt im Splash
-     Studio des SplashScreenPython-Projekts). Fehlt dafuer etwas, bricht der
+     Studio). Fehlt dafuer etwas, bricht der
      Bau ab, BEVOR irgendetwas geschrieben ist; mit --allow-no-overlay geht
      es ohne weiter, und der Splash zeichnet den Text zur Laufzeit.
   3. `build_version.py` schreiben. Die Anwendung liest sie beim Start und
      zeigt die Version in Titelzeile und Splash.
   4. Mit PyInstaller eine einzelne .exe bauen, deren Dateiname die Version
-     traegt. Mit dabei: Programmsymbol, Splash-Video samt Projekt und Overlay
-     (unter app/gui/assets/splashvid).
+     traegt. Mit dabei: app/gui/assets mit Programmsymbol, Splash-Video und
+     Splash-Projekt, dazu das Overlay (unter app/gui/assets/splashvid).
   5. Eine Startmenue-Verknuepfung ohne Version im Namen anlegen, damit eine
      einmal angeheftete Kachel jeden neuen Bau startet, und aufraeumen.
 
@@ -66,11 +66,11 @@ ASSET_PATHS: dict[str, str] = {
 ICON_PATH = ROOT / "app" / "gui" / "assets" / "PPEicon.ico"
 
 #: Was NICHT eingesammelt werden darf. PySide6 und shiboken6 kollidieren mit
-#: PyQt6; die uebrigen sind Testwerkzeuge und Bauhelfer (qt_splash.bake mit
+#: PyQt6; die uebrigen sind Testwerkzeuge und Bauhelfer (SplashScreenStudio mit
 #: OpenCV rechnet nur hier das Overlay), die im Paket nichts verloren haben.
 EXCLUDED = (
     "PySide6", "shiboken6", "PyQt5", "pytest", "_pytest", "pytestqt",
-    "cv2", "qt_splash.bake",
+    "cv2", "splash_studio",
 )
 
 #: qt_controls_pyrs laedt manche Module erst beim ersten Zugriff (_LAZY in
@@ -146,12 +146,13 @@ def _splash_module():
     return splash
 
 
-def splash_files() -> list[Path]:
-    """Video und Splash-Projekt aus dem SplashScreenPython-Projekt; ohne Projekt die aeltere Tracking-Datei."""
+def check_splash_files() -> None:
+    """Video und Splash-Projekt liegen in app/gui/assets/splashvid und kommen mit den Ressourcen in die .exe."""
     splash = _splash_module()
-    project = splash.SPLASH_VIDEO_DIR / splash.SPLASH_PROJECT_NAME
-    extra = project if project.exists() else splash.SPLASH_VIDEO_DIR / splash.SPLASH_TRACKING_NAME
-    return [splash.SPLASH_VIDEO_DIR / splash.SPLASH_VIDEO_NAME, extra]
+    for path in (splash.SPLASH_VIDEO_DIR / splash.SPLASH_VIDEO_NAME,
+                 splash.SPLASH_VIDEO_DIR / splash.SPLASH_PROJECT_NAME):
+        if not path.exists():
+            print("  WARNUNG Splash-Datei fehlt, Bau ohne sie: " + str(path))
 
 
 def bake_splash_overlay(build_info, out_dir, *, allow_no_overlay=False, video=None, project=None):
@@ -159,7 +160,7 @@ def bake_splash_overlay(build_info, out_dir, *, allow_no_overlay=False, video=No
 
     Schreibt <video>.overlay.webp und <video>.overlay.json nach out_dir und gibt
     beide Pfade zurueck; die .exe bekommt sie neben das Video. Fehlt etwas
-    (Projekt, Text-/Look-Einstellungen, qt_splash.bake) oder passt etwas nicht,
+    (Projekt, Text-/Look-Einstellungen, SplashScreenStudio) oder passt etwas nicht,
     bricht der Bau ab (BuildAborted). Mit allow_no_overlay geht es ohne Overlay
     weiter; dann zeichnet der Splash den Text wie beim Start aus dem Quellcode.
     """
@@ -173,17 +174,17 @@ def bake_splash_overlay(build_info, out_dir, *, allow_no_overlay=False, video=No
     try:
         splash = _splash_module()
         from qt_splash import SplashConfig
-        from qt_splash.bake import TextContent
-        from qt_splash.bake.overlay import bake_overlay
+        from splash_studio.bake import TextContent
+        from splash_studio.bake.overlay import bake_overlay
     except ImportError as exc:
-        return give_up("Splash-Overlay: qt_splash.bake fehlt (" + str(exc) + ")"
+        return give_up("Splash-Overlay: SplashScreenStudio fehlt (" + str(exc) + ")"
                        " - pip install -r requirements-dev.txt")
 
     video = Path(video or splash.SPLASH_VIDEO_DIR / splash.SPLASH_VIDEO_NAME)
     project = Path(project or splash.SPLASH_VIDEO_DIR / splash.SPLASH_PROJECT_NAME)
     if not project.exists():
         return give_up("Splash-Overlay: Projekt fehlt: " + str(project) + " - im Splash Studio"
-                       " anlegen (SplashScreenPython: python tools/splash_studio.py)")
+                       " anlegen (splash-studio " + str(video) + ")")
 
     text = splash.splash_text(build_info)
     content = TextContent(
@@ -241,12 +242,11 @@ def build(exe_name: str, splash_overlay=()) -> None:
         if (ROOT / source).exists():
             command.append("--add-data=" + str(ROOT / source) + os.pathsep + target)
 
+    # Video und Projekt kommen mit app/gui/assets; das Overlay dieses Baus daneben
+    check_splash_files()
     bundled = _splash_module().BUNDLED_VIDEO_DIR
-    for splash_file in [*splash_files(), *map(Path, splash_overlay)]:
-        if splash_file.exists():
-            command.append("--add-data=" + str(splash_file) + os.pathsep + bundled)
-        else:
-            print("  WARNUNG Splash-Datei fehlt, Bau ohne sie: " + str(splash_file))
+    for overlay_file in map(Path, splash_overlay):
+        command.append("--add-data=" + str(overlay_file) + os.pathsep + bundled)
 
     if ICON_PATH.exists():
         command.append("--icon=" + str(ICON_PATH))

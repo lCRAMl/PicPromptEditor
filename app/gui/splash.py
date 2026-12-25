@@ -5,10 +5,10 @@ qt_controls_pyrs per pip installiert ist - fuer die Entwicklung editierbar:
 
     pip install -e ..\\SplashScreenPython
 
-Das Video `splash_ChristinaRicci.webp` und sein Splash-Projekt liegen im
-SplashScreenPython-Projekt unter assets\\splashvid\\ - dieselbe Fassung wie im
-APIImageGenerator. AUTOBUILD.py packt beides in die .exe, dort unter
-app/gui/assets/splashvid/.
+Das Video `splash_ChristinaRicci.webp` und sein Splash-Projekt liegen bei den
+Ressourcen unter app\\gui\\assets\\splashvid\\ (nicht in git, zu gross) -
+dieselbe Fassung wie im APIImageGenerator, hergestellt mit SplashScreenStudio.
+AUTOBUILD.py packt app/gui/assets in die .exe, das Video liegt dort genauso.
 
 Gezeigt wird er nur ueber Hilfe > Ueber (F1), nicht beim Programmstart. Ein
 Klick schliesst ihn.
@@ -27,7 +27,6 @@ import sys
 from dataclasses import dataclass
 from pathlib import Path
 
-import qt_splash
 from PyQt6.QtWidgets import QWidget
 from qt_splash import SplashConfig, SplashLink, SplashScreen
 
@@ -36,16 +35,14 @@ from app.gui.resources import asset_path
 
 SPLASH_VIDEO_NAME = "splash_ChristinaRicci.webp"
 #: Neben dem Video liegt das Splash-Projekt: Flaeche im Video (der Laufzeit-Text
-#: folgt ihr), Schrift und Look fuer das Overlay. Angelegt im Splash Studio
-#: (SplashScreenPython: python tools/splash_studio.py).
+#: folgt ihr), Schrift und Look fuer das Overlay. Bearbeitet im Splash Studio
+#: (SplashScreenStudio: splash-studio app\\gui\\assets\\splashvid\\splash_ChristinaRicci.webp).
 SPLASH_PROJECT_NAME = "splash_ChristinaRicci.splash.json"
 #: Aeltere Tracking-Datei (ein Punkt statt der Flaeche); gilt nur ohne Projekt.
 SPLASH_TRACKING_NAME = "splash_ChristinaRicci.track.json"
 
-#: Projektordner von SplashScreenPython. Das Paket ist aus dessen src-Ordner
-#: installiert: SplashScreenPython/src/qt_splash/__init__.py
-SPLASH_PROJECT_DIR = Path(qt_splash.__file__).resolve().parents[2]
-SPLASH_VIDEO_DIR = SPLASH_PROJECT_DIR / "assets" / "splashvid"
+#: Ordner des Videos bei den Ressourcen - im Quelltext wie in der .exe.
+SPLASH_VIDEO_DIR = asset_path("splashvid")
 
 #: Ordner des Videos innerhalb der .exe (neben dem Programmsymbol).
 BUNDLED_VIDEO_DIR = "app/gui/assets/splashvid"
@@ -89,9 +86,8 @@ def is_frozen() -> bool:
 
 
 def splash_video_path() -> Path:
-    if is_frozen():
-        return asset_path("splashvid/" + SPLASH_VIDEO_NAME)
-    return SPLASH_VIDEO_DIR / SPLASH_VIDEO_NAME
+    """Bei den Ressourcen; asset_path kennt Quelltext und .exe."""
+    return asset_path("splashvid/" + SPLASH_VIDEO_NAME)
 
 
 def build_splash_config(settings) -> SplashConfig:
